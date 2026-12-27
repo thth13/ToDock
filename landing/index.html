@@ -20,10 +20,10 @@
 .orb{transform:translate(var(--ox),var(--oy))}.stars{fill:#dfe8ff}.stars,.bite{opacity:var(--st)}
 .scene{position:absolute;inset:0;width:100%;height:100%;display:block}
 html{scroll-behavior:smooth;background:#0c0c10}
-body{margin:0;background:var(--g3);color:#fff;font:300 clamp(16px,14px + .2vw,20px)/1.55 Geologica,system-ui,sans-serif;overflow-x:clip;transition:background 1s}
+body{margin:0;background:var(--g3);color:#fff;font:300 17px/1.55 Geologica,system-ui,sans-serif;overflow-x:clip;transition:background 1s}
 h1,h2,h3,p,ul,dl,dd,figure{margin:0;padding:0}ul{list-style:none}
 h1,h2{font-weight:300;letter-spacing:-.03em;line-height:1.05;text-wrap:balance}
-h1{font-size:clamp(38px,26px + 1.5vw,72px)}h2{font-size:clamp(30px,22px + 1.1vw,60px)}
+h1{font-size:clamp(38px,4.6vw,66px)}h2{font-size:clamp(32px,3.8vw,52px)}
 h3{font-size:1.24em;font-weight:400;letter-spacing:-.01em}
 button,input{font:inherit;color:inherit}button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
 a{color:inherit}:focus-visible{outline:2px solid #fff;outline-offset:3px}[hidden]{display:none!important}
@@ -40,8 +40,8 @@ kbd{font:inherit;font-size:.86em;display:inline-block;min-width:1.7em;padding:.0
 .hero nav b{display:flex;align-items:center;gap:.65em;font-weight:400;font-size:1.13em}.hero nav a{text-decoration:none;min-height:44px;display:flex;align-items:center}.hero nav a:hover{text-decoration:underline;text-underline-offset:5px}
 .by{display:inline-flex;align-items:baseline;gap:.28em;white-space:nowrap;font-size:max(12px,.72em);color:#ffffffa6}.hf{height:.82em;width:4.511em;flex:none;margin-bottom:-.02em}nav .by{font-size:max(10.5px,.68em);margin-left:-1.75em;transform:translateY(.2em)}
 .ver{display:block;margin-top:12px;color:#ffffffa6;font-size:13px}.logo{width:2em;height:2em;flex:none}
-.say{position:relative;padding:clamp(18px,4.5svh,80px) 0 0 max(6vw,20px);width:calc(100% - 372px*var(--z) - 30px)}
-.say .lead{font-size:1.08em;max-width:29em;margin-top:1.1em}.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.say{position:relative;padding:clamp(18px,5.5vh,64px) max(6vw,20px) 0;width:min(100% - 400px,760px)}
+.say .lead{font-size:18px;max-width:29em}.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
 
 /* the panel, as in the app */
 .shell{--W:372px;--H:min(690px,(100svh - 84px)/var(--z));zoom:var(--z);--ink:#fff;--mute:#9a9aa0;--card:#161617;--sel:#333336;--act:#fff;--on:#000;--bg:#000;
@@ -137,8 +137,6 @@ kbd{font:inherit;font-size:.86em;display:inline-block;min-width:1.7em;padding:.0
 .soon{display:inline-block;margin-top:28px;padding:13px 24px;border-radius:25px;background:#00000047}
 footer{position:relative;background:var(--g3);padding:26px max(6vw,20px) 34px;font-size:.82em;color:#ffffffc4;display:flex;flex-wrap:wrap;gap:8px 30px;justify-content:space-between;align-items:baseline;transition:background 1s}
 
-/* first screen: the words stand on the dark ground, the mountains fill the sky */
-@media(min-width:901px){.hero{display:flex;flex-direction:column;background:var(--g3)}.hero>.scene{height:calc(100% - var(--soil));--soil:clamp(120px,19svh,300px)}.hero::after{content:"";position:absolute;inset:auto 0 0;height:calc(clamp(120px,19svh,300px) + 2px);background:var(--g3);transition:background 1s}.say{z-index:1;margin-top:auto;padding-block:0 clamp(28px,5svh,72px)}.say .lead{margin-top:.8em}.say .acts{margin-top:22px}.say .q{background:#ffffff1f}}
 @media(max-width:900px){
  .hero{min-height:760px}.hero nav a{display:none}.say{width:auto;padding:6px max(6vw,20px) 0}.say h1{font-size:clamp(33px,8.4vw,48px)}.say .lead{font-size:16px;margin-top:12px}.acts{margin-top:18px}
  .shell,[data-v=top] .shell{--W:min(352px,100vw - 30px);--H:clamp(330px,100svh - 404px,520px)}
