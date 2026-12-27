@@ -14,7 +14,7 @@
 
 | Адрес на сайте | Что отдаёт |
 | --- | --- |
-| `/` | Лендинг, кнопки Download ведут на `/download` |
+| `/` | Лендинг, кнопки Download for Mac ведут на `/download` |
 | `/download` | Последний установщик |
 | `/download?info`, `/download?checksum` | Версия и SHA-256, файл контрольной суммы |
 | `/api/appcast` | Лента для Sparkle |
