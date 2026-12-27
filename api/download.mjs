@@ -33,7 +33,11 @@ export default {
     } catch (error) {
       console.error('Download unavailable', error.name, error.message === 'Missing file' ? 'Missing installer or checksum' : 'Release lookup failed')
       return new Response('ToDock download is currently unavailable. Please try again later.', {
-        status: 503, headers: { ...headers, 'Retry-After': '60' }
+        status: 503, headers: {
+          ...headers, 'Retry-After': '60',
+          // Says which setting to look at, never its value.
+          'X-Reason': !process.env.BLOB_READ_WRITE_TOKEN ? 'no BLOB_READ_WRITE_TOKEN' : error.name
+        }
       })
     }
   }
