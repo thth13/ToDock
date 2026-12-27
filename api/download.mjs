@@ -36,7 +36,7 @@ export default {
         status: 503, headers: {
           ...headers, 'Retry-After': '60',
           // Says which setting to look at, never its value.
-          'X-Reason': !process.env.BLOB_READ_WRITE_TOKEN ? 'no BLOB_READ_WRITE_TOKEN' : error.name
+          'X-Reason': !process.env.BLOB_READ_WRITE_TOKEN ? 'no BLOB_READ_WRITE_TOKEN, have: ' + (Object.keys(process.env).filter(name => /BLOB|READ_WRITE/.test(name)).join(' ') || 'none') : error.name
         }
       })
     }
