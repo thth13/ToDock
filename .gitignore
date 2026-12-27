@@ -1,0 +1,12 @@
+.DS_Store
+node_modules/
+.vercel/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+/dist/
+app/.build/
+app/build/
+demo/

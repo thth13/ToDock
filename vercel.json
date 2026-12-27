@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "landing",
+  "rewrites": [{ "source": "/download", "destination": "/api/download" }]
+}

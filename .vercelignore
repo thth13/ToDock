@@ -1,0 +1,9 @@
+app/
+brand/
+demo/
+prototypes/
+dist/
+scripts/
+.env*
+**/*.md
+**/*.pem

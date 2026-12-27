@@ -1,0 +1,16 @@
+{
+  "name": "todock",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "app": "app/build.sh",
+    "dmg": "node scripts/package-mac.mjs local",
+    "setup:site": "node scripts/setup-site.mjs",
+    "setup:updates": "node scripts/update-key.mjs",
+    "release": "node --env-file-if-exists=.env.release scripts/package-mac.mjs release",
+    "publish:mac": "node --env-file-if-exists=.env.release --env-file-if-exists=.env.publish scripts/publish-mac.mjs",
+    "test": "node --experimental-test-module-mocks --test scripts/site.test.mjs"
+  },
+  "dependencies": { "@vercel/blob": "^3.0.0" }
+}
