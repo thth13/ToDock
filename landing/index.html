@@ -256,4 +256,4 @@ $('facts').innerHTML=[['Whatever’s playing','Music and video from any app or s
 const hot=window.claude?.hot,start=d=>{if(d?.S)S=d.S;if(d?.v)B.dataset.v=d.v;if(d?.q)$('spot-text').value=d.q;picked=d?.sky||null;draw();three();pp();tick();setInterval(tick,1000);if(scrollY>innerHeight*.45)open(false)};
 hot?.snapshot?.(()=>({S,v:B.dataset.v,q:$('spot-text').value,sky:picked}));hot?.ready?hot.ready(start):start(hot?.data);
 }
-</script></body></html>
+</script><script src="/events.js" defer></script></body></html>

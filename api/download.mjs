@@ -1,4 +1,5 @@
 import { getDownloadUrl } from '@vercel/blob'
+import { logDownload } from '../lib/events.mjs'
 import { latestRelease } from '../lib/releases.mjs'
 
 const headers = { 'Cache-Control': 'no-store' }
@@ -29,6 +30,7 @@ export default {
         if (!response.ok || response.headers.get('content-length') === '0') throw Error('Missing file')
       }))
       if (info) return Response.json({ version, sha256, installer }, { headers })
+      if (request.method === 'GET' && !params.has('checksum')) await logDownload(request, version)
       return new Response(null, { status: 307, headers: { ...headers, Location: location } })
     } catch (error) {
       console.error('Download unavailable', error.name, error.message === 'Missing file' ? 'Missing installer or checksum' : 'Release lookup failed')

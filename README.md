@@ -18,6 +18,7 @@
 | `/download` | Последний установщик |
 | `/download?info`, `/download?checksum` | Версия и SHA-256, файл контрольной суммы |
 | `/api/appcast` | Лента для Sparkle |
+| `/api/events` | Принимает посещения и клики и передаёт их в аналитику MacSeason. Смотреть в общей админке, проект ToDock |
 
 ## Настроить один раз
 
@@ -49,5 +50,7 @@
     npm test         # сайт, без сети
     cd app && swift build
     DYLD_FRAMEWORK_PATH=.build/debug TAI_LOGIC=1 TAI_DATA="$(mktemp -d)" TAI_HOME="$(mktemp -d)" .build/debug/ToDock
+
+Проверка с окнами на экране, около минуты, мышь и клавиатуру лучше не трогать: то же самое с `TAI_TEST="$(mktemp -d)"` вместо `TAI_LOGIC=1`. Снимки окон остаются в этой папке. Только календарь и страница идеи: добавить `TAI_CALENDAR=1`, а к `TAI_LOGIC=1` — `TAI_ONLY=calendar`. `TAI_NOTCH=200x38` изображает бровку на Mac без неё.
 
 Задачи пользователя хранятся отдельно: `~/Library/Application Support/ToDock/library.json`.
