@@ -25,6 +25,21 @@ enum Palette {
         .init(name: "Ocean", base: 0x123f86, glow: 0x1f8bc4, corner: .topLeading),
         .init(name: "Graphite", base: 0x2b2d36, glow: 0x5d6272, corner: .bottomTrailing),
     ]
+    private static func mix(_ a: UInt32, _ b: UInt32, _ part: Double) -> Color {
+        func channel(_ shift: UInt32) -> Double { (Double(a >> shift & 255) * (1 - part) + Double(b >> shift & 255) * part) / 255 }
+        return Color(.sRGB, red: channel(16), green: channel(8), blue: channel(0))
+    }
+    /// Background of a task or idea that belongs to a project or topic.
+    static func tint(_ i: Int, _ theme: Theme, hover: Bool = false) -> Color {
+        let c = topics[abs(i) % topics.count]
+        return theme.glass ? mix(0xffffff, c.glow, hover ? 0.28 : 0.19) : mix(0x161617, c.glow, hover ? 0.48 : 0.36)
+    }
+    /// The same colour, readable as text and as a dot.
+    static func label(_ i: Int, _ theme: Theme) -> Color {
+        let c = topics[abs(i) % topics.count]
+        return theme.glass ? mix(c.base, c.glow, 0.25) : mix(c.glow, 0xffffff, 0.55)
+    }
+    static func dot(_ i: Int) -> Color { mix(topics[abs(i) % topics.count].glow, 0xffffff, 0.15) }
     @ViewBuilder static func topic(_ i: Int) -> some View {
         let c = topics[abs(i) % topics.count]
         GeometryReader { geo in
@@ -38,13 +53,18 @@ enum Palette {
 struct Theme: Equatable {
     var glass = false
     var ink: Color { glass ? Color(hex: 0x210d1b) : .white }
-    var mute: Color { glass ? Color(hex: 0x57434f) : Color(hex: 0x9a9aa0) }
-    var card: Color { glass ? Color.white.opacity(0.5) : Color(hex: 0x161617) }
-    var cardHover: Color { glass ? Color.white.opacity(0.8) : Color(hex: 0x262628) }
+    var mute: Color { glass ? Color(hex: 0x54424d) : Color(hex: 0x9a9aa0) }
+    var card: Color { glass ? Color.white.opacity(0.94) : Color(hex: 0x161617) }
+    var cardHover: Color { glass ? .white : Color(hex: 0x262628) }
     var box: Color { glass ? Color(hex: 0x7d6574) : Color(hex: 0x77777d) }
     var selected: Color { glass ? Color(hex: 0x210d1b) : Color(hex: 0x333336) }
     var action: Color { glass ? Color(hex: 0x210d1b) : .white }
     var onAction: Color { glass ? .white : .black }
+    /// Where text is typed.
+    var field: Color { glass ? .white : Color(hex: 0x1d1d1f) }
+    /// Hairline around cards and fields.
+    var line: Color { glass ? Color(hex: 0x210d1b, 0.13) : .white.opacity(0.09) }
+    var fresh: Color { glass ? Color(hex: 0xffe9b8) : Color(hex: 0x3a3a3e) }
     var pop: Color { glass ? .white : Color(hex: 0x1f1f21) }
 }
 
@@ -65,11 +85,27 @@ extension View {
     func text(_ size: Double, _ weight: Font.Weight = .regular) -> some View { modifier(TextSize(size: size, weight: weight)) }
 }
 
-/// Frosted light background of the glass panel.
+/// Light see-through background of the glass style: Liquid Glass, or frosted glass before macOS 26.
+/// The white in it keeps text readable over a dark or busy wallpaper.
 struct Frost: View {
     var radius: Double
     var body: some View {
-        Blur(radius: radius).overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.white.opacity(0.58)))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(.white.opacity(0.42)), in: shape)
+        } else {
+            Blur(radius: radius)
+                .overlay(shape.fill(Color(hex: 0xf1edf1, 0.6)))
+                .overlay(shape.strokeBorder(.white.opacity(0.55), lineWidth: 1))
+                .background {
+                    // Only the shadow around the shape, nothing under the glass itself.
+                    ZStack {
+                        shape.fill(.black).shadow(color: .black.opacity(0.3), radius: 9, y: 3)
+                        shape.fill(.black).blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+                }
+        }
     }
     private struct Blur: NSViewRepresentable {
         var radius: Double

@@ -88,6 +88,13 @@ struct Card: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
+        .contextMenu {
+            Button("Hide \(name) limits") {
+                withAnimation(.smooth(duration: 0.3)) { if name == "Claude" { settings.p.showClaude = false } else { settings.p.showChatGPT = false } }
+                model.showLimits = false
+                model.say("Hidden. Settings brings it back")
+            }
+        }
         .accessibilityLabel(five.map { "\(name): \($0)% of the 5-hour limit left" + (week.map { ", \($0)% of the weekly limit left" } ?? "") }
                             ?? "\(name): limits not available")
     }

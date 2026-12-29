@@ -6,13 +6,12 @@ struct PanelRoot: View {
 
     var body: some View {
         Group {
-            if model.layout.style == .glass { GlassPanel() } else { InkPanel() }
+            if model.layout.centered { CenterPanel() } else if model.layout.style == .glass { GlassPanel() } else { InkPanel() }
         }
         .environment(\.theme, Theme(glass: model.layout.style == .glass))
         .environment(\.textScale, settings.p.textScale)
         .environment(\.colorScheme, model.layout.style == .glass ? .light : .dark)
-        // Zero minimums keep content pinned to the edge when the window shrinks to the plate.
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: Alignment(model.layout.edge))
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: model.layout.centered ? .center : Alignment(model.layout.edge))
     }
 }
 
@@ -32,8 +31,16 @@ enum Metrics {
     static let glassGap = 14.0, glassHandle = 18.0
     /// The little plate that stays when the panel is away: thickness and length.
     static let tab = CGSize(width: 20, height: 92)
-    static let open = Animation.smooth(duration: 0.46)
-    static let close = Animation.smooth(duration: 0.38)
+    /// At the top the plate is a small pill below the menu bar, or the camera housing made a little deeper to fit the marks.
+    static func topPlate(_ notch: CGSize, hover: Bool) -> CGSize {
+        notch.height > 0 ? CGSize(width: notch.width + 2 * notchEar + (hover ? 12 : 4), height: notch.height + (hover ? 13 : 9))
+                         : CGSize(width: tab.height + (hover ? 16 : 0), height: hover ? 17 : 13)
+    }
+    static let notchEar = 6.0
+    /// Between the menu bar and a panel that floats below it.
+    static let gap = 6.0
+    static let open = Animation.smooth(duration: 0.36)
+    static let close = Animation.smooth(duration: 0.28)
 }
 
 /// One small bar per open task, in the task's colour.
@@ -47,7 +54,7 @@ struct TabMarks: View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 5))
         layout {
             if tasks.isEmpty { mark(glass ? Color(hex: 0x210d1b, 0.4) : .white.opacity(0.4)) }
-            ForEach(tasks) { mark(Palette.task($0.color)) }
+            ForEach(tasks) { mark(store.color(of: $0)) }
         }
         .animation(.smooth, value: tasks.map(\.id))
     }
@@ -58,52 +65,86 @@ struct TabMarks: View {
 }
 
 /// Edge and island: a single black shape that shrinks into the plate.
+/// Only that plain shape changes size. The content keeps its place and fades, because cutting it to a moving outline cost frames.
 private struct InkPanel: View {
+    @EnvironmentObject var fold: Fold
     @EnvironmentObject var model: PanelModel
     @EnvironmentObject var store: Store
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        let open = model.isOpen, edge = model.layout.edge, top = edge == .top
-        let body = model.layout.size
-        let ear = open ? Metrics.ear : Metrics.tabEar
-        let thick = Metrics.tab.width + (model.tabHover ? 7 : 0), long = Metrics.tab.height + (model.tabHover ? 8 : 0)
-        let shape = EdgeShape(edge: edge, ear: ear, radius: open ? 36 : 10)
-        let size = open
-            ? CGSize(width: body.width + (top ? 2 * ear : 0), height: body.height + (top ? 0 : 2 * ear))
-            : CGSize(width: top ? long + 2 * ear : thick, height: top ? thick : long + 2 * ear)
+        let open = fold.isOpen, edge = model.layout.edge, top = edge == .top, floating = model.layout.floating
+        let body = model.layout.size, notch = model.layout.notch
+        let ear = floating ? 0 : open ? Metrics.ear : top ? Metrics.notchEar : Metrics.tabEar
+        let shape = PanelShape(floating: floating, edge: EdgeShape(edge: edge, ear: ear, radius: open ? 36 : floating ? 7 : 10))
+        let plate = top ? Metrics.topPlate(notch, hover: fold.tabHover)
+                        : CGSize(width: Metrics.tab.width + (fold.tabHover ? 7 : 0), height: Metrics.tab.height + (fold.tabHover ? 8 : 0) + 2 * Metrics.tabEar)
+        let size = open ? CGSize(width: body.width + (top ? 2 * ear : 0), height: body.height + (top ? notch.height : 2 * ear)) : plate
 
-        ZStack {
+        ZStack(alignment: Alignment(edge)) {
+            shape.fill(.black)
+                .overlay { if floating { shape.stroke(.white.opacity(0.14), lineWidth: 1) } }
+                .frame(width: size.width, height: size.height)
+                .contentShape(shape)
+                .onTapGesture { if !model.isOpen { model.show() } }
+                .modifier(TabAccessibility(open: open, count: store.today.count) { model.show() })
+                .animation(still ? .easeOut(duration: 0.12) : open ? Metrics.open : Metrics.close, value: open)
+                .animation(.snappy(duration: 0.22), value: fold.tabHover)
+            // Always in the frame of the plate, never of the growing panel: they stay where they are and fade.
+            TabMarks(horizontal: top)
+                .padding(.bottom, notch.height > 0 ? 4 : 0)
+                .frame(width: plate.width, height: plate.height, alignment: notch.height > 0 ? .bottom : .center)
+                .animation(.snappy(duration: 0.22), value: fold.tabHover)
+                .opacity(open ? 0 : 1).allowsHitTesting(false)
+                .animation(.easeOut(duration: open ? 0.07 : 0.12).delay(open || still ? 0 : 0.18), value: open)
             PanelContent()
                 .frame(width: body.width, height: body.height)
+                .padding(.top, notch.height)
                 .opacity(open ? 1 : 0)
+                .animation(open ? .easeOut(duration: 0.18).delay(still ? 0 : 0.09) : .easeOut(duration: 0.08), value: open)
                 .allowsHitTesting(open)
                 .accessibilityHidden(!open)
-                .frame(width: size.width, height: size.height, alignment: inner(edge))
-            if !open {
-                TabMarks(horizontal: top)
-                    .transition(.opacity.animation(.easeOut(duration: 0.2)))
+        }
+        .padding(.top, floating ? Metrics.gap : 0)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Hangs from an edge of the screen, or floats just below the menu bar.
+private struct PanelShape: Shape {
+    let floating: Bool
+    var edge: EdgeShape
+    var animatableData: EdgeShape.AnimatableData {
+        get { edge.animatableData }
+        set { edge.animatableData = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        guard floating else { return edge.path(in: rect) }
+        return Path(roundedRect: rect, cornerRadius: min(edge.radius, rect.height / 2), style: .continuous)
+    }
+}
+
+/// The same panel in the middle of the screen, called up by its shortcut.
+private struct CenterPanel: View {
+    @EnvironmentObject var fold: Fold
+    @EnvironmentObject var model: PanelModel
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let open = fold.isOpen, size = model.layout.size, shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        Group {
+            if model.layout.style == .glass {
+                GlassStack().frame(maxHeight: size.height).foregroundStyle(Theme(glass: true).ink)
+            } else {
+                PanelContent().frame(width: size.width, height: size.height)
+                    .background(shape.fill(.black)).clipShape(shape)
+                    .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.5), radius: 26, y: 12)
             }
         }
-        .frame(width: size.width, height: size.height)
-        .background(shape.fill(.black))
-        .clipShape(shape)
-        .contentShape(shape)
-        .onTapGesture { if !model.isOpen { model.show() } }
-        .accessibilityElement(children: .contain)
-        .modifier(TabAccessibility(open: open, count: store.today.count) { model.show() })
-        .animation(still ? .easeOut(duration: 0.12) : open ? Metrics.open : Metrics.close, value: open)
-        .animation(.snappy(duration: 0.22), value: model.tabHover)
-    }
-
-    /// Content stays with the moving side of the shape, so it slides out of the edge.
-    private func inner(_ edge: Edge) -> Alignment {
-        switch edge {
-        case .trailing: return .leading
-        case .leading: return .trailing
-        case .top: return .bottom
-        case .bottom: return .top
-        }
+        .offset(y: open || still ? 0 : -14).opacity(open ? 1 : 0)
+        .allowsHitTesting(open).accessibilityHidden(!open)
+        .animation(.smooth(duration: 0.22), value: open)
     }
 }
 
@@ -126,62 +167,78 @@ private struct TabAccessibility: ViewModifier {
 
 /// Glass: separate light cards that slide away one after another.
 private struct GlassPanel: View {
+    @EnvironmentObject var fold: Fold
     @EnvironmentObject var model: PanelModel
-    @EnvironmentObject var settings: Settings
     @EnvironmentObject var store: Store
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var listHeight = 400.0
 
     var body: some View {
-        let open = model.isOpen, edge = model.layout.edge
+        let open = fold.isOpen, edge = model.layout.edge
         ZStack(alignment: Alignment(edge)) {
-            VStack(spacing: 10) {
-                if settings.p.showCard {
-                    Card().frame(height: 194).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous)).modifier(away(0))
+            GlassStack(slides: true)
+                .overlay(alignment: edge == .leading ? .trailing : .leading) {
+                    HideHandle(vertical: true).offset(x: edge == .leading ? Metrics.glassHandle : -Metrics.glassHandle)
+                        .opacity(open ? 1 : 0)
                 }
-                ScrollView {
-                    PanelList().padding(.horizontal, 12).padding(.bottom, 14)
-                        .onGeometryChange(for: Double.self) { $0.size.height } action: { listHeight = $0 }
-                }
-                .scrollIndicators(.never)
-                .frame(maxHeight: listHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                .background(Frost(radius: 30))
-                .modifier(away(1))
-                if settings.p.showPlayer { PlayerView().modifier(away(2)) }
-                PanelBar().modifier(away(3))
-            }
-            .frame(width: 360)
-            .overlay(alignment: .center) { PanelOverlays() }
-            .overlay(alignment: edge == .leading ? .trailing : .leading) {
-                HideHandle(vertical: true).offset(x: edge == .leading ? Metrics.glassHandle : -Metrics.glassHandle)
-                    .opacity(open ? 1 : 0)
-            }
-            .padding(edge == .leading ? .leading : .trailing, Metrics.glassGap)
-            .frame(maxHeight: model.layout.size.height)
-            .allowsHitTesting(open)
-            .accessibilityHidden(!open)
+                .padding(edge == .leading ? .leading : .trailing, Metrics.glassGap)
+                .frame(maxHeight: model.layout.size.height)
+                .allowsHitTesting(open)
+                .accessibilityHidden(!open)
 
             TabMarks(glass: true)
-                .frame(width: Metrics.tab.width + (model.tabHover ? 5 : 0), height: Metrics.tab.height + (model.tabHover ? 8 : 0))
+                .frame(width: Metrics.tab.width + (fold.tabHover ? 5 : 0), height: Metrics.tab.height + (fold.tabHover ? 8 : 0))
                 .background(Frost(radius: 10))
                 .contentShape(Rectangle())
                 .onTapGesture { model.show() }
                 .modifier(TabAccessibility(open: open, count: store.today.count) { model.show() })
                 .padding(edge == .leading ? .leading : .trailing, 5)
                 .offset(x: open ? (edge == .leading ? -40 : 40) : 0)
-                .animation(.smooth(duration: 0.3).delay(open ? 0 : 0.22), value: open)
-                .animation(.snappy(duration: 0.22), value: model.tabHover)
+                .animation(.smooth(duration: 0.24).delay(open ? 0 : 0.14), value: open)
+                .animation(.snappy(duration: 0.22), value: fold.tabHover)
         }
         .foregroundStyle(Theme(glass: true).ink)
     }
+}
+
+private struct GlassStack: View {
+    @EnvironmentObject var model: PanelModel
+    @EnvironmentObject var settings: Settings
+    @Environment(\.accessibilityReduceMotion) private var still
+    /// Each card leaves on its own. In the middle of the screen they stay together.
+    var slides = false
+    @State private var listHeight = 400.0
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if settings.p.showCard {
+                Card().frame(height: 194).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous)).modifier(away(0))
+            }
+            VStack(spacing: 0) {
+                Composer().padding(EdgeInsets(top: 12, leading: 12, bottom: 0, trailing: 12))
+                ScrollView {
+                    PanelList().padding(.horizontal, 12).padding(.bottom, 14)
+                        .onGeometryChange(for: Double.self) { $0.size.height } action: { listHeight = $0 }
+                }
+                .scrollIndicators(.never)
+                .frame(maxHeight: listHeight)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .background(Frost(radius: 30))
+            .modifier(away(1))
+            if settings.p.showPlayer { PlayerView().modifier(away(2)) }
+            PanelBar().modifier(away(3))
+        }
+        .frame(width: 360)
+        .overlay(alignment: .center) { PanelOverlays() }
+    }
 
     private func away(_ order: Int) -> Away {
-        Away(open: model.isOpen, distance: model.layout.edge == .leading ? -400 : 400, delay: still ? 0 : Double(order) * 0.045, still: still)
+        Away(slides: slides, distance: model.layout.edge == .leading ? -400 : 400, delay: still ? 0 : Double(order) * 0.03, still: still)
     }
     private struct Away: ViewModifier {
-        let open: Bool, distance: Double, delay: Double, still: Bool
+        @EnvironmentObject var fold: Fold
+        let slides: Bool, distance: Double, delay: Double, still: Bool
         func body(content: Content) -> some View {
+            let open = fold.isOpen || !slides
             content.offset(x: open || still ? 0 : distance).opacity(open || !still ? 1 : 0)
                 .animation((open ? Metrics.open : Metrics.close).delay(delay), value: open)
         }
@@ -200,7 +257,9 @@ private struct PanelContent: View {
             if model.layout.style == .island { island } else { column }
         }
         .foregroundStyle(.white)
-        .overlay(alignment: edge == .top ? .bottom : edge == .trailing ? .leading : .trailing) { HideHandle(vertical: edge != .top) }
+        .overlay(alignment: edge == .top ? .bottom : edge == .trailing ? .leading : .trailing) {
+            if !model.layout.centered { HideHandle(vertical: edge != .top) }
+        }
         .overlay { PanelOverlays() }
     }
 
@@ -233,10 +292,13 @@ private struct PanelContent: View {
     }
 
     private var list: some View {
-        ScrollView {
-            PanelList().padding(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+        VStack(spacing: 0) {
+            Composer().padding(EdgeInsets(top: 12, leading: 12, bottom: 0, trailing: 12))
+            ScrollView {
+                PanelList().padding(EdgeInsets(top: 0, leading: 12, bottom: 12, trailing: 12))
+            }
+            .scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
     }
 }
 
@@ -245,13 +307,13 @@ private struct PanelList: View {
     var body: some View {
         switch model.tab {
         case .tasks: TasksList()
-        case .ideas: IdeasList(wide: model.layout.style == .island)
+        case .ideas: IdeasList()
         }
     }
 }
 
 /// Things that float above the panel: limits, the topic and project form, the calendar and messages.
-private struct PanelOverlays: View {
+struct PanelOverlays: View {
     @EnvironmentObject var model: PanelModel
     @EnvironmentObject var settings: Settings
     @EnvironmentObject var store: Store
@@ -305,32 +367,14 @@ private struct PanelOverlays: View {
     }
 }
 
-/// Settings, the Tasks / Ideas switch and the add button. Adding turns the whole bar into a field.
+/// Settings, the Tasks / Ideas switch and the way to the big window.
 private struct PanelBar: View {
     @EnvironmentObject var model: PanelModel
-    @EnvironmentObject var store: Store
     @Environment(\.theme) private var theme
-    @FocusState private var focused: Bool
 
     var body: some View {
-        ZStack {
-            if model.adding { field.transition(.opacity) } else { buttons.transition(.opacity) }
-        }
-        .frame(height: 46)
-        .animation(.snappy(duration: 0.22), value: model.adding)
-    }
-
-    @ViewBuilder private func plate(_ shape: some Shape, radius: Double) -> some View {
-        if theme.glass { Frost(radius: radius) } else { shape.fill(theme.card) }
-    }
-
-    private var buttons: some View {
         HStack {
-            Button { model.openSettings(.look) } label: {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 15, weight: .medium))
-                    .frame(width: 46, height: 46).background(plate(Circle(), radius: 23)).contentShape(Circle())
-            }
-            .help("Settings").accessibilityLabel("Settings")
+            round("slider.horizontal.3", "Settings") { model.openSettings(.look) }
             Spacer()
             HStack(spacing: 0) {
                 segment("Tasks", .tasks)
@@ -338,21 +382,29 @@ private struct PanelBar: View {
             }
             .padding(3).background(plate(Capsule(), radius: 23))
             Spacer()
-            Button { model.adding = true } label: {
-                Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(theme.onAction)
-                    .frame(width: 46, height: 46).background(theme.action, in: Circle()).contentShape(Circle())
-            }
-            .help(model.tab == .tasks ? "New task" : "New idea")
-            .accessibilityLabel(model.tab == .tasks ? "New task" : "New idea")
+            round("calendar", "Open the calendar") { model.openCalendar() }
+            round("arrow.up.left.and.arrow.down.right", "Open the big window") { model.openWindow() }
         }
-        .buttonStyle(Pressable())
         .foregroundStyle(theme.ink)
+        .frame(height: 46)
+    }
+
+    @ViewBuilder private func plate(_ shape: some Shape, radius: Double) -> some View {
+        if theme.glass { Frost(radius: radius) } else { shape.fill(theme.card) }
+    }
+
+    private func round(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                .frame(width: 46, height: 46).background(plate(Circle(), radius: 23)).contentShape(Circle())
+        }
+        .buttonStyle(Pressable()).help(title).accessibilityLabel(title)
     }
 
     private func segment(_ title: String, _ tab: PanelModel.Tab) -> some View {
         let on = model.tab == tab
         return Button {
-            withAnimation(.snappy(duration: 0.22)) { model.tab = tab; model.topic = nil; model.editing = nil }
+            withAnimation(.snappy(duration: 0.22)) { model.tab = tab }
         } label: {
             Text(title).font(.system(size: 15))
                 .foregroundStyle(on ? .white : theme.mute)
@@ -362,51 +414,6 @@ private struct PanelBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private var field: some View {
-        HStack(spacing: 8) {
-            TextField("", text: $model.draft, prompt: Text(prompt).foregroundStyle(theme.mute))
-                .textFieldStyle(.plain).font(.system(size: 16)).focused($focused).onSubmit(add)
-            if model.tab == .tasks {
-                Menu {
-                    DayMenu(when: model.draftWhen) { model.draftWhen = $0; focused = true } pick: { model.dayFor = .draft }
-                } label: {
-                    Text(Days.short(model.draftWhen, today: store.dayKey)).font(.system(size: 14))
-                        .foregroundStyle(model.draftWhen == .today ? theme.mute : theme.ink)
-                        .padding(.horizontal, 8).frame(height: 38).contentShape(Rectangle())
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Day").accessibilityLabel("Day: \(Days.short(model.draftWhen, today: store.dayKey))")
-            }
-            Button(action: add) {
-                Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.onAction)
-                    .frame(width: 38, height: 38).background(theme.action, in: Circle())
-            }
-            .buttonStyle(Pressable()).accessibilityLabel("Add")
-        }
-        .foregroundStyle(theme.ink)
-        .padding(.leading, 18).padding(.trailing, 4).frame(height: 46)
-        .background(plate(Capsule(), radius: 23))
-        .onAppear { DispatchQueue.main.async { focused = true } }
-        .onChange(of: focused) { _, now in if !now, model.draft.isEmpty, model.dayFor == nil { model.adding = false } }
-        .onChange(of: model.dayFor) { _, now in if now == nil { DispatchQueue.main.async { focused = true; Caret.toEnd() } } }
-    }
-
-    private var prompt: String {
-        if model.tab == .tasks { return store.project(model.project).map { "New task in \($0.name)" } ?? "What needs doing?" }
-        return store.topic(model.topic).map { "New idea in \($0.name)" } ?? "What’s on your mind?"
-    }
-
-    /// Stays open after adding, so several can go in one after another.
-    private func add() {
-        let text = model.draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { model.adding = false; model.draft = ""; return }
-        withAnimation(.smooth(duration: 0.3)) {
-            model.flash(model.tab == .tasks ? store.addTask(text, on: model.draftWhen, project: store.project(model.project)?.id) : store.addIdea(text, topic: model.topic))
-        }
-        model.draft = ""
-        DispatchQueue.main.async { focused = true }
     }
 }
 

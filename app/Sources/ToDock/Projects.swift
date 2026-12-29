@@ -75,6 +75,33 @@ enum ProjectMatch {
     }
 }
 
+/// One project offered under the field while its name is typed.
+struct SuggestionRow: View {
+    @Environment(\.theme) private var theme
+    let hit: ProjectHit, on: Bool
+    var size = 15.0
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 7) {
+                if case .existing(let p) = hit.target { Circle().fill(Palette.dot(p.color)).frame(width: 8, height: 8) }
+                else { Text("New project").foregroundStyle(theme.mute) }
+                Text(hit.name).lineLimit(1)
+                Spacer(minLength: 12)
+                if on { Text(hit.isNew ? "↩ create project" : "↩ choose project").font(.system(size: size - 2)).foregroundStyle(theme.mute).fixedSize() }
+            }
+            .font(.system(size: size)).foregroundStyle(theme.ink)
+            .padding(.horizontal, 14).frame(height: size + 21)
+            .background { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.ink.opacity(theme.glass ? 0.08 : 0.15)) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(hit.isNew ? "Create project \(hit.name)" : "Choose project \(hit.name)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// As wide as its content, up to a limit.
 struct AtMost: Layout {
     let width: Double
@@ -87,66 +114,105 @@ struct AtMost: Layout {
     }
 }
 
-/// Quiet row above the tasks: All, every project, and + for a new one.
-struct ProjectChips: View {
+/// Quiet row above a list: All, every project or topic with its colour, and + for a new one.
+struct GroupChips: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var model: PanelModel
     @Environment(\.theme) private var theme
+    /// Topics above the ideas instead of projects above the tasks.
+    var topics = false
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 2) {
-                ProjectChip(project: nil)
-                ForEach(store.library.projects) { ProjectChip(project: $0) }
-                Button { model.newProject() } label: {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(theme.mute)
-                        .frame(width: 32, height: 30).contentShape(Rectangle())
+        let groups = topics ? store.library.topics : store.library.projects, kind = topics ? "topic" : "project"
+        HStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    GroupChip(group: nil, topics: topics)
+                    ForEach(groups) { GroupChip(group: $0, topics: topics) }
                 }
-                .buttonStyle(Pressable()).help("New project").accessibilityLabel("New project")
             }
+            .scrollIndicators(.never)
+            .clipShape(Capsule())
+            if let shown = groups.first(where: { $0.id == (topics ? model.topic : model.project) }) {
+                small("pencil", "Edit \(shown.name)") { topics ? model.topicEditor = shown : model.editProject(shown) }
+            }
+            small("plus", "New \(kind)") { topics ? model.newTopic() : model.newProject() }
         }
-        .scrollIndicators(.never)
-        .clipShape(Capsule())
-        .padding(.top, 12)
-        .accessibilityElement(children: .contain).accessibilityLabel("Projects")
+        .padding(.top, 10)
+        .accessibilityElement(children: .contain).accessibilityLabel(topics ? "Topics" : "Projects")
+    }
+
+    private func small(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.mute)
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(Pressable()).help(title).accessibilityLabel(title)
     }
 }
 
-private struct ProjectChip: View {
+/// Dropping a task or idea on a project or topic puts it there.
+struct GroupDrop: ViewModifier {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var model: PanelModel
+    let group: UUID?, topics: Bool, radius: Double
+    @Environment(\.theme) private var theme
+    @State private var target = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { if target { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(theme.ink, lineWidth: 1.5) } }
+            .onDrop(of: [.text], isTargeted: $target) { _ in
+                // A task has no topic and an idea has no project, so the other kind changes nothing.
+                guard let id = model.dragging else { return false }
+                withAnimation(.smooth(duration: 0.3)) {
+                    if topics { store.updateIdea(id) { $0.topic = group } } else { store.updateTask(id) { $0.project = group } }
+                }
+                model.dragging = nil
+                return true
+            }
+    }
+}
+
+private struct GroupChip: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var model: PanelModel
     @Environment(\.theme) private var theme
-    let project: Project?
-    @State private var target = false
+    let group: Topic?, topics: Bool
 
     var body: some View {
-        let on = store.project(model.project)?.id == project?.id
-        Button { withAnimation(.smooth(duration: 0.25)) { model.project = project?.id } } label: {
-            AtMost(width: 150) { Text(project?.name ?? "All").lineLimit(1) }
-                .text(13).foregroundStyle(on ? .white : theme.mute)
-                .padding(.horizontal, 12).frame(height: 30)
-                .background {
-                    if on {
-                        if let project { Palette.topic(project.color).clipShape(Capsule()) } else { Capsule().fill(theme.selected) }
-                    }
+        let on = (topics ? store.topic(model.topic) : store.project(model.project))?.id == group?.id
+        Button {
+            withAnimation(.smooth(duration: 0.25)) { if topics { model.topic = group?.id } else { model.project = group?.id } }
+        } label: {
+            HStack(spacing: 6) {
+                if let group, !on { Circle().fill(Palette.dot(group.color)).frame(width: 7, height: 7) }
+                AtMost(width: 150) { Text(group?.name ?? "All").lineLimit(1) }
+            }
+            .text(13).foregroundStyle(on ? .white : theme.mute)
+            .padding(.horizontal, 11).frame(height: 30)
+            .background {
+                if on {
+                    if let group { Palette.topic(group.color).clipShape(Capsule()) } else { Capsule().fill(theme.selected) }
                 }
-                .overlay { if target { Capsule().strokeBorder(theme.ink, lineWidth: 1.5) } }
-                .contentShape(Capsule())
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(Pressable())
-        .accessibilityLabel(project.map { "Project \($0.name)" } ?? "All tasks")
+        .accessibilityLabel(group.map { "\(topics ? "Topic" : "Project") \($0.name)" } ?? (topics ? "All ideas" : "All tasks"))
         .accessibilityAddTraits(on ? .isSelected : [])
-        .onDrop(of: [.text], isTargeted: $target) { _ in
-            guard let id = model.dragging else { return false }
-            withAnimation(.smooth(duration: 0.3)) { store.updateTask(id) { $0.project = project?.id } }
-            model.dragging = nil
-            return true
-        }
-        .contextMenu {
-            if let project {
-                Button("Edit project") { model.editProject(project) }
-                Button("Delete project", role: .destructive) { TopicEditor.deleteProject(project, model) }
-            }
+        .modifier(GroupDrop(group: group?.id, topics: topics, radius: 15))
+        .contextMenu { if let group { GroupMenu(group: group, topics: topics) } }
+    }
+}
+
+struct GroupMenu: View {
+    @EnvironmentObject var model: PanelModel
+    let group: Topic, topics: Bool
+    var body: some View {
+        Button("Edit \(topics ? "topic" : "project")") { topics ? model.topicEditor = group : model.editProject(group) }
+        Button("Delete \(topics ? "topic" : "project")", role: .destructive) {
+            topics ? TopicEditor.delete(group, model) : TopicEditor.deleteProject(group, model)
         }
     }
 }

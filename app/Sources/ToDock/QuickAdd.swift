@@ -110,15 +110,17 @@ struct QuickView: View {
                     }
                     .frame(width: 24, height: 24)
                     TextField("", text: $model.text,
-                              prompt: Text(model.idea ? "What’s on your mind?" : "What needs doing?").foregroundStyle(theme.mute))
-                        .textFieldStyle(.plain).font(.system(size: 23, weight: .light))
+                              prompt: Text(model.idea ? "What’s on your mind?" : "What needs doing?").foregroundStyle(theme.mute), axis: .vertical)
+                        .textFieldStyle(.plain).lineLimit(1...8).font(.system(size: 23, weight: .light)).padding(.vertical, 18)
                         .focused($focused).onSubmit { model.submit() }
                     if !model.idea, let project = store.project(model.project) { chosen(project) }
                 }
-                .padding(.horizontal, 18).frame(height: 66)
+                .padding(.horizontal, 18).frame(minHeight: 66)
                 if !hits.isEmpty {
                     VStack(spacing: 2) {
-                        ForEach(Array(hits.enumerated()), id: \.offset) { i, hit in suggestion(hit, i == min(model.highlight, hits.count - 1), theme) }
+                        ForEach(Array(hits.enumerated()), id: \.offset) { i, hit in 
+                            SuggestionRow(hit: hit, on: i == min(model.highlight, hits.count - 1)) { model.choose(hit); focused = true }
+                        }
                     }
                     .padding(.horizontal, 4).padding(.bottom, 6)
                     .transition(.opacity)
@@ -171,7 +173,7 @@ struct QuickView: View {
                     if !hits.isEmpty {
                         if hits.count > 1 { tip("↑↓", "move") }
                         tip("Esc", "keep as text")
-                    } else { tip("Tab", "task or idea"); tip("Esc", "close") }
+                    } else { tip("Tab", "task or idea"); tip("⇧↩", "new line"); tip("Esc", "close") }
                 }
                 .font(.system(size: 13)).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 5)
             }
@@ -190,24 +192,6 @@ struct QuickView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: model.picking) { _, now in if !now { DispatchQueue.main.async { focused = true; Caret.toEnd() } } }
         .onChange(of: model.shown) { _, now in if now { DispatchQueue.main.async { focused = true; Caret.toEnd() } } }
-    }
-
-    private func suggestion(_ hit: ProjectHit, _ on: Bool, _ theme: Theme) -> some View {
-        Button { model.choose(hit); focused = true } label: {
-            HStack(spacing: 6) {
-                Text(hit.isNew ? "New project" : "#").foregroundStyle(theme.mute)
-                Text(hit.name).lineLimit(1)
-                Spacer(minLength: 12)
-                if on { Text(hit.isNew ? "↩ create project" : "↩ choose project").font(.system(size: 13)).foregroundStyle(theme.mute) }
-            }
-            .font(.system(size: 15)).foregroundStyle(theme.ink)
-            .padding(.horizontal, 14).frame(height: 38)
-            .background { if on { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.glass ? Color.black.opacity(0.08) : theme.cardHover) } }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(hit.isNew ? "Create project \(hit.name)" : "Choose project \(hit.name)")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func chosen(_ project: Project) -> some View {
@@ -275,6 +259,7 @@ final class QuickAdd {
                 if (self.window.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
                 // Holding Delete to clear the text must not take the project along.
                 if event.keyCode == 51, event.isARepeat { return event }
+                if event.keyCode == 36, event.modifierFlags.contains(.shift), event.insertNewLine() { return nil }
                 return self.model.key(event.keyCode) ? nil : event
             }
         }) { monitors.append(m) }

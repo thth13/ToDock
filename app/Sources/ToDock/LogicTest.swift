@@ -17,7 +17,13 @@ enum LogicTest {
         guard Place.isTest else { print("TAI_LOGIC needs TAI_DATA"); return true }
         setvbuf(stdout, nil, _IOLBF, 0)
         NSApp.setActivationPolicy(.prohibited)
-        days(); matching(); files(); projects(); panel(); quick()
+        if env["TAI_ONLY"] == "calendar" {
+            calendar()
+            if let path = env["TAI_SHOTS"], env["TAI_HOME"] != nil { calendarPictures(URL(fileURLWithPath: path)) }
+            print("failed: \(failed)")
+            return true
+        }
+        calendar(); days(); matching(); files(); projects(); panel(); swipes(); settings(); quick()
         if let path = env["TAI_SHOTS"], env["TAI_HOME"] != nil { pictures(URL(fileURLWithPath: path)) }
         print("failed: \(failed)")
         return true
@@ -28,6 +34,61 @@ enum LogicTest {
         try? FileManager.default.removeItem(at: file)
         if let json { try? Data(json.utf8).write(to: file) }
         return (Store(file: file), file)
+    }
+
+    // MARK: Calendar
+
+    private static func calendar() {
+        let today = "2026-12-30", monday = "2026-12-28"
+        func timed(_ start: Int, _ length: Int) -> TaskItem { var t = TaskItem(title: "t", color: 0); t.schedule(today, start: start, length: length); return t }
+        // Reading and saving
+        let (store, file) = fresh("calendar.json", #"{"tasks":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Old","day":"2026-12-30"},{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FE","title":"Bad","day":"2026-12-30","start":9999,"length":-5},{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FD","title":"Late","day":"2026-12-30","start":1380,"length":600}]}"#)
+        check("calendar: older and broken files open", store.library.tasks.count == 3 && store.library.tasks[0].start == nil && store.library.tasks[1].start == nil && store.library.tasks[1].length == 15 && store.library.tasks[2].minutes == 60)
+        store.updateTask(store.library.tasks[0].id) { $0.schedule("2027-01-04", start: 600, length: 90) }
+        check("calendar: a time survives saving", Store(file: file).library == roundtrip(store.library) && store.library.tasks[0].start == 600)
+        // Changing the day in other places
+        var t = timed(600, 45)
+        t.put(.day("2027-01-02"), today: today); check("calendar: another day keeps the time", t.day == "2027-01-02" && t.start == 600)
+        t.put(.today, today: today); check("calendar: Today keeps the time and gets a real day", t.day == today && t.start == 600)
+        t.put(.later, today: today); check("calendar: Later has no time", t.day == nil && t.start == nil && t.later)
+        // Dropping
+        t = TaskItem(title: "t", color: 0); t.put(.later)
+        CalendarState.apply(.time(day: monday, start: 615, length: 60), to: &t, today: monday); check("calendar: Later to an hour", !t.later && t.day == monday && t.start == 615 && t.minutes == 60)
+        CalendarState.apply(.day(monday), to: &t, today: monday); check("calendar: an hour to today without a time", t.start == nil && Days.place(t, today: monday) == .today)
+        CalendarState.apply(.day(today), to: &t, today: monday); check("calendar: to another day without a time", t.start == nil && t.day == today)
+        // Stretching
+        check("calendar: lower end", CalendarState.resize(today, 600, 60, .bottom, to: 720) == .time(day: today, start: 600, length: 120))
+        check("calendar: upper end", CalendarState.resize(today, 600, 60, .top, to: 540) == .time(day: today, start: 540, length: 120))
+        check("calendar: never shorter than 15 minutes or past midnight", CalendarState.resize(today, 600, 60, .bottom, to: 300) == .time(day: today, start: 600, length: 15)
+              && CalendarState.resize(today, 600, 60, .top, to: 900) == .time(day: today, start: 645, length: 15) && CalendarState.resize(today, 600, 60, .bottom, to: 3000) == .time(day: today, start: 600, length: 840))
+        // Side by side
+        let a = timed(540, 120), b = timed(600, 60), c = timed(660, 60), d = timed(900, 30), at = CalendarMath.columns([d, c, b, a])
+        check("calendar: tasks at the same time share the width", at[a.id]! == (0, 2) && at[b.id]! == (1, 2) && at[c.id]! == (0, 1) && at[d.id]! == (0, 1))
+        check("calendar: a plus only on free time", CalendarMath.free(CGPoint(x: 10, y: CalendarMath.y(550)), 100, [a, b]) == nil && CalendarMath.free(CGPoint(x: 80, y: CalendarMath.y(550)), 100, [a, b])! == (540, 60)
+              && CalendarMath.free(CGPoint(x: 80, y: CalendarMath.y(610)), 100, [a, b]) == nil && CalendarMath.free(CGPoint(x: 5, y: CalendarMath.y(1435)), 100, [])! == (1410, 30))
+        check("calendar: weeks and times", Days.months("2026-12-28", "2027-01-03") == "Dec 2026 – Jan 2027" && Days.months("2026-12-07", "2026-12-13") == "December 2026"
+              && Days.time(0, .h12) == "12:00 AM" && Days.time(810, .h12) == "1:30 PM" && Days.time(1440, .h24) == "00:00" && Days.weekStart(Days.weekStart(today)) == Days.weekStart(today))
+    }
+
+    private static func calendarPictures(_ out: URL) {
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let settings = Settings.shared, before = settings.p, store = Store.shared, today = store.dayKey
+        defer { settings.p = before }
+        settings.p = Prefs(); settings.p.clock = .h24; settings.p.showPlayer = false
+        let app = store.saveProject(Project(name: "App", color: 0))!, home = store.saveProject(Project(name: "Home", color: 4))!
+        func add(_ title: String, _ day: Int, _ start: Int, _ length: Int, _ project: UUID? = nil) { store.updateTask(store.addTask(title, project: project)!) { $0.schedule(Days.add(day, to: today), start: start, length: length) } }
+        add("Prepare the demo", 0, 60, 120, app); add("Call the bank", 0, 105, 15); add("Dentist", 1, 90, 60, home); add("Write the release notes for the new version", 1, 180, 90, app); add("Gym", -1, 60, 75)
+        store.addTask("Reply to Marina"); store.addTask("Buy lamps", on: .day(Days.add(2, to: today)), project: home); store.addTask("Sort old photos", on: .later, project: home); store.addTask("Learn to juggle", on: .later)
+        for style in [PanelStyle.edge, .glass] {
+            settings.p.style = style
+            for width in [1000.0, 720] {
+                let model = PanelModel(); model.isOpen = true; model.showCalendar = true
+                shot(BoardView().environmentObject(model), CGSize(width: width, height: 700), "50-\(style)-calendar-\(Int(width))", out)
+            }
+            let model = PanelModel(); var layout = PanelLayout(); layout.style = style; layout.edge = style == .glass ? .leading : .trailing; layout.size = CGSize(width: style == .glass ? 360 : 384, height: 700)
+            model.layout = layout; model.isOpen = true
+            shot(PanelRoot().environmentObject(model).environmentObject(model.fold), CGSize(width: 430, height: 760), "51-\(style)-panel", out)
+        }
     }
 
     // MARK: Checks
@@ -185,13 +246,81 @@ enum LogicTest {
         model.pickDay(.day(Days.add(4, to: store.dayKey)))
         check("picked day lands on the task", store.tasks(on: .day(Days.add(4, to: store.dayKey))).map(\.id) == [id] && model.dayFor == nil)
         model.adding = true; model.dayFor = .draft; model.pickDay(.later); check("picked day for the new task", model.draftWhen == .later)
-        model.dayFor = .draft
-        check("Escape closes the calendar, then the field", model.escape() && model.dayFor == nil && model.adding && model.escape() && !model.adding && !model.escape())
-        check("the day starts over with the field", model.draftWhen == .today)
+        model.dayFor = .draft; model.draft = "half typed"
+        check("Escape closes the calendar, then the field, and keeps the text", model.escape() && model.dayFor == nil && model.adding && model.escape() && !model.adding && !model.escape() && model.draft == "half typed")
+        model.isOpen = false; check("the day waits together with the text", model.draftWhen == .later)
+        model.isOpen = true; model.draft = ""; model.isOpen = false; check("without text the day starts over", model.draftWhen == .today)
+        model.isOpen = true
+        model.idleField = true; model.adding = true; check("an empty field that got the keyboard by itself lets the panel hide", !model.isBusy && !model.escape())
+        model.draft = "a"; check("typing keeps it open", model.isBusy)
+        model.draft = ""; model.idleField = false; check("so does a click into the field", model.isBusy)
+        model.adding = false
+
+        let work = store.saveProject(Project(name: "Work", color: 0))!, club = store.saveTopic(Topic(name: "Club", color: 2))!
+        model.project = work; model.draft = "From the field"; model.add()
+        check("a task goes into the shown project", store.today.first?.title == "From the field" && store.today.first?.project == work && model.draft.isEmpty && model.toast == nil)
+        model.draftProject = nil; model.draft = "Elsewhere"; model.add()
+        check("a task that is out of sight is announced", store.today.first?.project == nil && model.toast == "Added without a project")
+        model.project = nil; model.adding = true
+        model.draft = "Call Anna wo"; check("typing a project's name offers it", model.suggestions.map(\.name) == ["Work"])
+        let before = store.library.tasks.count
+        model.submit(); check("Return picks it and saves nothing yet", model.draftProject == work && model.draft == "Call Anna " && store.library.tasks.count == before && model.suggestions.isEmpty)
+        model.submit(); check("the next Return saves the task there", store.today.first?.title == "Call Anna" && store.today.first?.project == work)
+        check("the next task starts without it", model.draftProject == nil)
+        model.draft = "At wo"; check("Escape keeps the words as text", model.escape() && model.suggestions.isEmpty && model.adding && model.draft == "At wo")
+        model.submit(); check("and Return then saves them", store.today.first?.title == "At wo" && store.today.first?.project == nil)
+        model.draft = "Plant roses #Garden"; model.submit()
+        check("# makes a new project", store.library.projects.last?.name == "Garden" && model.draftProject == store.library.projects.last?.id && model.draft == "Plant roses ")
+        model.draftProject = nil; model.tab = .ideas; model.draft = "about wo"; check("ideas are left alone", model.suggestions.isEmpty)
+        model.tab = .tasks; model.draft = ""; model.adding = false
+        model.draft = "  \n "; let n = store.library.tasks.count; model.add(); check("blank text adds nothing", store.library.tasks.count == n)
+        model.tab = .ideas; model.topic = club; model.draft = "First line\nsecond line\n"; model.add()
+        check("an idea keeps its line breaks", store.library.ideas.first?.text == "First line\nsecond line" && store.library.ideas.first?.topic == club)
+        model.search = "SECOND"; check("search looks past the first line", model.matches(store.library.ideas[0].text) && !model.matches("third"))
+        model.delete(store.library.ideas[0]); check("delete can be undone", store.library.ideas.isEmpty && model.toast == "Idea deleted")
+        model.undo(); check("and is", store.library.ideas.count == 1)
+        check("a task shows its project's colour", store.color(of: store.tasks(in: work)[0]) == Palette.dot(0))
+        while store.library.tasks.contains(where: { $0.id == id }) { store.undo() }
+        store.undo()
         model.newProject(for: id); check("project form", model.editsProject && model.projectTask == id && model.topicEditor != nil)
         _ = model.escape(); check("form state is cleared", !model.editsProject && model.projectTask == nil)
         model.dayFor = .draft; model.isOpen = false; check("hiding closes the calendar", model.dayFor == nil)
-        store.deleteTask(id)
+        while store.canUndo { store.undo() }
+    }
+
+    private static func swipes() {
+        let s = SwipeState(), a = UUID(), b = UUID(), none = NSEvent.Phase()
+        func go(_ phase: NSEvent.Phase, _ dx: Double, _ dy: Double = 0) -> SwipeState.Verdict { s.take(phase, none, CGSize(width: dx, height: dy)) }
+        s.hovered = a
+        check("up and down scrolls the list", go(.began, 0, 0) == .hold && go(.changed, 1, 6) == .release && go(.changed, 30, 5) == .pass && go(.ended, 0) == .pass && s.id == nil)
+        check("sideways takes the row", go(.began, 1) == .hold && go(.changed, 8, 1) == .swallow && s.id == a && s.x == 9)
+        _ = go(.changed, 40); _ = go(.ended, 0)
+        check("far enough stays open", s.id == a && s.x == SwipeState.reveal)
+        check("the glide after it does not scroll", s.take(none, .changed, CGSize(width: 5, height: 5)) == .swallow)
+        _ = go(.began, -4); _ = go(.changed, -300); check("back only closes", s.x == 0); _ = go(.ended, 0); check("closed", s.id == nil)
+        _ = go(.began, -4); _ = go(.changed, -60); _ = go(.ended, 0); check("the other way opens too", s.x == -SwipeState.reveal)
+        s.hovered = b; _ = go(.began, 5); _ = go(.changed, 60); check("another row takes over", s.id == b && s.x == 65); _ = go(.ended, 0)
+        _ = go(.began, 0, 5); check("scrolling closes the row", s.id == nil); _ = go(.ended, 0)
+        _ = go(.began, 5); _ = go(.changed, 10); _ = go(.ended, 0); check("a small move springs back", s.id == nil)
+        s.hovered = nil; check("between rows nothing is taken", go(.began, 9) == .pass && go(.changed, 50) == .pass && s.id == nil)
+        s.hovered = a; check("a mouse wheel is left alone", go(none, 0, 3) == .pass)
+    }
+
+    private static func settings() {
+        func updated(_ stored: [String: Any]) -> [String: Any] {
+            var merged = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Prefs()))) as? [String: Any] ?? [:]
+            merged.merge(stored) { $1 }
+            Settings.update(&merged, from: stored)
+            return merged
+        }
+        let keys: [String: Any] = ["key": 8, "modifiers": 2048]
+        let old = updated(["openOn": "click", "hideWhen": "clickElsewhere", "showPlayer": false])
+        check("old settings follow the pointer now", old["openOn"] as? String == "hover" && old["hideWhen"] as? String == "pointerLeaves" && old["showPlayer"] as? Bool == false && old["centerKey"] != nil)
+        check("never hiding stays", updated(["openOn": "click", "hideWhen": "never"])["hideWhen"] as? String == "never")
+        check("a shortcut in use is not taken", updated(["ideaKey": keys])["centerKey"] == nil)
+        let now = updated(["version": 2, "openOn": "click", "hideWhen": "clickElsewhere"])
+        check("a later choice is kept", now["openOn"] as? String == "click" && now["hideWhen"] as? String == "clickElsewhere" && now["centerKey"] == nil)
+        check("plate and notch sizes", Metrics.topPlate(.zero, hover: false).height == 13 && Metrics.topPlate(CGSize(width: 200, height: 38), hover: false) == CGSize(width: 216, height: 47))
     }
 
     private static func quick() {
@@ -268,23 +397,31 @@ enum LogicTest {
         let settings = Settings.shared, before = settings.p, store = Store.shared
         defer { settings.p = before }
         settings.p = Prefs(); settings.p.landscape = .sunset; settings.p.showPlayer = false
-        func panel(_ style: PanelStyle, _ name: String, height: Double = 860, _ setup: (PanelModel) -> Void = { _ in }) {
+        func panel(_ style: PanelStyle, _ name: String, height: Double = 860, notch: CGSize = .zero, centered: Bool = false, open: Bool = true, _ setup: (PanelModel) -> Void = { _ in }) {
             settings.p.style = style
             let model = PanelModel()
             var layout = PanelLayout()
             layout.style = style
             layout.edge = style == .island ? .top : style == .glass ? .leading : .trailing
             layout.size = style == .island ? CGSize(width: 820, height: 430) : CGSize(width: style == .glass ? 360 : 384, height: height)
-            model.layout = layout; model.isOpen = true
+            layout.notch = notch; layout.centered = centered
+            model.layout = layout; model.isOpen = open
             setup(model)
-            let size = style == .island ? CGSize(width: 900, height: 470) : CGSize(width: 430, height: height + 60)
-            shot(PanelRoot().environmentObject(model), size, name, out)
+            let size = style == .island ? CGSize(width: 920, height: 520) : CGSize(width: centered ? 480 : 430, height: height + 60)
+            shot(PanelRoot().environmentObject(model).environmentObject(model.fold), size, name, out)
         }
         func quick(_ style: PanelStyle, _ name: String, _ setup: (QuickModel) -> Void) {
             settings.p.style = style
             let model = QuickModel(); model.shown = true
             setup(model)
             shot(QuickView().environmentObject(model), CGSize(width: 800, height: 620), name, out)
+        }
+
+        func board(_ style: PanelStyle, _ name: String, _ setup: (PanelModel) -> Void) {
+            settings.p.style = style
+            let model = PanelModel(); model.isOpen = true
+            setup(model)
+            shot(BoardView().environmentObject(model), CGSize(width: 1100, height: 720), name, out)
         }
 
         let today = store.dayKey
@@ -299,11 +436,38 @@ enum LogicTest {
         store.addTask("Dentist at 10", on: .day(Days.add(3, to: today)))
         store.addTask("Sort old photos", on: .later, project: home)
         let done = store.addTask("Fix the login screen", project: app)!; store.updateTask(done) { $0.doneAt = Date() }
+        let product = store.saveTopic(Topic(name: "Product", color: 6))!, posts = store.saveTopic(Topic(name: "Posts", color: 1))!, trips = store.saveTopic(Topic(name: "Trips", color: 4))!
+        store.addIdea("Take a train to the sea in spring, no plan", topic: trips)
+        store.addIdea("A post on why a short list beats a long one.\n\nStart with the morning when everything felt urgent, then show the same day with three tasks. End with the question: what would you cross out first?", topic: posts)
+        store.addIdea("What if mornings started with one line in a journal?", topic: nil)
+        store.addIdea((1...9).map { "Step \($0): one more line of a long idea" }.joined(separator: "\n"), topic: product)
+        store.addIdea("A done sound like the click of a good pen", topic: product)
+        for style in [PanelStyle.edge, .glass] {
+            panel(style, "20-\(style)-ideas") { $0.tab = .ideas }
+            panel(style, "21-\(style)-ideas-typing") { $0.tab = .ideas; $0.topic = posts; $0.adding = true; $0.draft = "One idea can be longer than a single line, so the field grows with it\nand keeps line breaks" }
+            panel(style, "22-\(style)-center", height: 720, centered: true)
+            panel(style, "23-\(style)-swiped") { m in
+                let row = store.today[1].id
+                m.swipe.hovered = row; _ = m.swipe.take(.began, [], CGSize(width: 9, height: 0)); _ = m.swipe.take(.changed, [], CGSize(width: 90, height: 0)); _ = m.swipe.take(.ended, [], .zero)
+            }
+            board(style, "24-\(style)-board-tasks") { _ in }
+            board(style, "25-\(style)-board-ideas") { $0.tab = .ideas }
+            board(style, "26-\(style)-board-search") { $0.tab = .ideas; $0.search = "line" }
+        }
+        let notch = CGSize(width: 200, height: 38)
+        panel(.island, "27-notch-open", notch: notch); panel(.island, "28-notch-closed", notch: notch, open: false)
+        panel(.island, "29-top-closed", open: false); panel(.island, "30-island-center", centered: true)
+        for page in SettingsPage.allCases {
+            settings.p.style = .edge
+            let state = SettingsState(); state.page = page
+            shot(SettingsView().environmentObject(state), CGSize(width: 820, height: 680), "31-settings-\(page.rawValue)", out)
+        }
         for style in [PanelStyle.edge, .glass] {
             panel(style, "01-\(style)-days")
             panel(style, "02-\(style)-filtered") { $0.project = app; $0.showDone = true }
             panel(style, "03-\(style)-calendar") { $0.dayFor = .task(store.today[0].id) }
             panel(style, "04-\(style)-adding") { $0.adding = true; $0.draft = "Call the bank"; $0.draftWhen = .day(Days.add(3, to: today)) }
+            panel(style, "33-\(style)-suggest") { $0.adding = true; $0.draft = "Call the bank ap"; $0.highlight = 1 }
             panel(style, "05-\(style)-new-project") { $0.newProject() }
             quick(style, "06-\(style)-quick-one") { $0.text = "Water the plants hom" }
             quick(style, "07-\(style)-quick-several") { $0.text = "Fix the crash ap"; $0.highlight = 1 }
@@ -314,10 +478,6 @@ enum LogicTest {
         panel(.island, "11-island-days"); panel(.island, "12-island-calendar") { $0.dayFor = .draft; $0.adding = true }
         settings.p.compactRows = true; settings.p.textScale = 1.15; panel(.edge, "13-edge-large-compact")
         settings.p.compactRows = false; settings.p.textScale = 1
-        for dark in [false, true] {
-            shot(ProjectsPage().formStyle(.grouped).environment(\.colorScheme, dark ? .dark : .light), CGSize(width: 560, height: 480), "14-projects-page-\(dark ? "dark" : "light")", out, wall: false)
-            shot(AboutPage().formStyle(.grouped).environment(\.colorScheme, dark ? .dark : .light), CGSize(width: 560, height: 420), "15-about-\(dark ? "dark" : "light")", out, wall: false)
-        }
     }
 }
 #endif

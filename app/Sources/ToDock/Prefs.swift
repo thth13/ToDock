@@ -15,6 +15,8 @@ struct Shortcut: Codable, Equatable {
 }
 
 struct Prefs: Codable, Equatable {
+    /// Raised when a default changes and stored settings have to follow.
+    var version = 2
     // Look
     var style = PanelStyle.edge
     var edgeSide = Side.right
@@ -34,8 +36,8 @@ struct Prefs: Codable, Equatable {
     var showChatGPT = true
     var menuBarCount = true
     // Behaviour
-    var openOn = OpenOn.click
-    var hideWhen = HideWhen.clickElsewhere
+    var openOn = OpenOn.hover
+    var hideWhen = HideWhen.pointerLeaves
     var followPointer = false
     var overFullScreen = false
     var removeDoneAfter = 0
@@ -43,6 +45,8 @@ struct Prefs: Codable, Equatable {
     var toggleKey: Shortcut? = Shortcut(key: kVK_ANSI_T, modifiers: optionKey)
     var addKey: Shortcut? = Shortcut(key: kVK_ANSI_N, modifiers: optionKey)
     var ideaKey: Shortcut?
+    var centerKey: Shortcut? = Shortcut(key: kVK_ANSI_C, modifiers: optionKey)
+    var windowKey: Shortcut?
 
     var side: Side { style == .glass ? glassSide : edgeSide }
 }
@@ -67,8 +71,22 @@ final class Settings: ObservableObject {
             merged.merge(stored) { $1 }
             // A shortcut the person removed is stored as a missing key.
             for name in ["toggleKey", "addKey"] where stored[name] == nil { merged[name] = nil }
+            Self.update(&merged, from: stored)
         }
         let data = try? JSONSerialization.data(withJSONObject: merged)
         p = data.flatMap { try? JSONDecoder().decode(Prefs.self, from: $0) } ?? Prefs()
+    }
+
+    /// Settings saved before version 2: pointing replaced clicking as the way to open and hide the panel.
+    static func update(_ merged: inout [String: Any], from stored: [String: Any]) {
+        guard (stored["version"] as? Int ?? 1) < 2 else {
+            if stored["centerKey"] == nil { merged["centerKey"] = nil }
+            return
+        }
+        if stored["openOn"] as? String == OpenOn.click.rawValue { merged["openOn"] = OpenOn.hover.rawValue }
+        if stored["hideWhen"] as? String == HideWhen.clickElsewhere.rawValue { merged["hideWhen"] = HideWhen.pointerLeaves.rawValue }
+        // The new shortcut must not take keys the person already uses here.
+        let center = merged["centerKey"] as? NSDictionary
+        if ["toggleKey", "addKey", "ideaKey"].contains(where: { stored[$0] as? NSDictionary == center }) { merged["centerKey"] = nil }
     }
 }

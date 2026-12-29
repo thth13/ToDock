@@ -7,14 +7,30 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var later = false
     /// A local calendar day, "yyyy-MM-dd". Nil means Today, or Later when `later` is set.
     var day: String?
+    /// Minutes after midnight on `day`. Nil when the task has no time.
+    var start: Int?
+    /// Minutes it takes in the calendar. Kept when the time is taken away.
+    var length: Int?
     var project: UUID?
     var doneAt: Date?
     var created = Date()
+    static let usualLength = 60, shortest = 15
+    var minutes: Int { length ?? Self.usualLength }
     var isDone: Bool { doneAt != nil }
 
-    mutating func put(_ when: When) {
+    /// A task with a time keeps it on another day. For Today it then needs a real day, or it would move on every midnight.
+    mutating func put(_ when: When, today: String? = nil) {
         later = when == .later
-        if case .day(let key) = when { day = key } else { day = nil }
+        switch when {
+        case .day(let key): day = key
+        case .today: day = start == nil ? nil : today
+        case .later: day = nil
+        }
+        if day == nil { start = nil }
+    }
+
+    mutating func schedule(_ key: String, start minute: Int, length minutes: Int) {
+        later = false; day = key; start = minute; length = minutes
     }
 }
 
@@ -27,6 +43,8 @@ extension TaskItem {
         color = try c.decodeIfPresent(Int.self, forKey: .color) ?? 0
         later = try c.decodeIfPresent(Bool.self, forKey: .later) ?? false
         day = (try? c.decodeIfPresent(String.self, forKey: .day)).flatMap { $0 }.flatMap { Days.date($0) == nil ? nil : $0 }
+        if day != nil, !later { start = (try? c.decodeIfPresent(Int.self, forKey: .start)).flatMap { $0 }.flatMap { 0...(1440 - Self.shortest) ~= $0 ? $0 : nil } }
+        length = (try? c.decodeIfPresent(Int.self, forKey: .length)).flatMap { $0 }.map { min(max($0, Self.shortest), 1440 - (start ?? 0)) }
         project = (try? c.decodeIfPresent(UUID.self, forKey: .project)).flatMap { $0 }
         doneAt = try c.decodeIfPresent(Date.self, forKey: .doneAt)
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
@@ -154,6 +172,8 @@ final class Store: ObservableObject {
         tasks(in: project).filter(\.isDone).sorted { $0.doneAt! > $1.doneAt! }
     }
     func project(_ id: UUID?) -> Project? { library.projects.first { $0.id == id } }
+    /// A task shows its project's colour, or its own when it has none.
+    func color(of task: TaskItem) -> Color { project(task.project).map { Palette.dot($0.color) } ?? Palette.task(task.color) }
     func ideas(in topic: UUID?) -> [Idea] { library.ideas.filter { $0.topic == topic } }
     func topic(_ id: UUID?) -> Topic? { library.topics.first { $0.id == id } }
 
@@ -167,24 +187,26 @@ final class Store: ObservableObject {
         save()
     }
 
-    private func change(_ edit: (inout Library) -> Void) {
+    /// With `joined` the change belongs to the one before it, and both are undone together.
+    private func change(joined: Bool = false, _ edit: (inout Library) -> Void) {
         let before = library
         var next = library
         edit(&next)
         guard next != before else { return }
-        history.append(before)
+        if !joined { history.append(before) }
         if history.count > 50 { history.removeFirst() }
         library = next
         save()
     }
 
     @discardableResult
-    func addTask(_ title: String, on when: When = .today, project: UUID? = nil) -> UUID? {
+    func addTask(_ title: String, on when: When = .today, project: UUID? = nil, start: Int? = nil, length: Int? = nil) -> UUID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         let next = ((library.tasks.max { $0.created < $1.created }?.color ?? -1) + 1) % Palette.tasks.count
         var item = TaskItem(title: title, color: next, project: project)
         item.put(when)
+        if case .day(let key) = when, let start { item.schedule(key, start: start, length: length ?? TaskItem.usualLength) }
         change { $0.tasks.insert(item, at: 0) }
         return item.id
     }
@@ -205,8 +227,8 @@ final class Store: ObservableObject {
         }
     }
 
-    func updateIdea(_ id: UUID, _ edit: (inout Idea) -> Void) {
-        change { lib in
+    func updateIdea(_ id: UUID, joined: Bool = false, _ edit: (inout Idea) -> Void) {
+        change(joined: joined) { lib in
             guard let i = lib.ideas.firstIndex(where: { $0.id == id }) else { return }
             edit(&lib.ideas[i])
         }
@@ -226,7 +248,7 @@ final class Store: ObservableObject {
 
     /// Moves a task to a section. One that is already there keeps its own day.
     func moveTask(_ id: UUID, to when: When) {
-        updateTask(id) { if Days.place($0, today: dayKey) != when { $0.put(when) } }
+        updateTask(id) { if Days.place($0, today: dayKey) != when { $0.put(when, today: dayKey) } }
     }
 
     /// Puts a task right before another one, in that task's section.
@@ -236,7 +258,7 @@ final class Store: ObservableObject {
             guard let from = lib.tasks.firstIndex(where: { $0.id == id }),
                   let to = lib.tasks.firstIndex(where: { $0.id == target }) else { return }
             var item = lib.tasks.remove(at: from)
-            if let when = lib.tasks.first(where: { $0.id == target }).map({ Days.place($0, today: dayKey) }), Days.place(item, today: dayKey) != when { item.put(when) }
+            if let when = lib.tasks.first(where: { $0.id == target }).map({ Days.place($0, today: dayKey) }), Days.place(item, today: dayKey) != when { item.put(when, today: dayKey) }
             // Removing an earlier item shifts the target, so dragging down lands after it.
             lib.tasks.insert(item, at: min(to, lib.tasks.count))
         }

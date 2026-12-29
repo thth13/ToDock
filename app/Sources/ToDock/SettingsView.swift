@@ -33,93 +33,112 @@ final class SettingsState: ObservableObject { @Published var page: SettingsPage?
 
 struct SettingsView: View {
     @EnvironmentObject var state: SettingsState
+    @EnvironmentObject var settings: Settings
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsPage.allCases, selection: $state.page) { page in
-                Label(page.title, systemImage: page.icon).tag(page)
-            }
-            .navigationSplitViewColumnWidth(190)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
+        let theme = Theme(glass: settings.p.style == .glass)
+        HStack(spacing: 0) {
+            side(theme).frame(width: 200)
             Group {
                 switch state.page ?? .look {
                 case .look: LookPage()
                 case .behaviour: BehaviourPage()
-                case .projects: ProjectsPage()
-                case .topics: TopicsPage()
+                case .projects: GroupsPage(topics: false)
+                case .topics: GroupsPage(topics: true)
                 case .limits: LimitsPage()
                 case .shortcuts: ShortcutsPage()
                 case .about: AboutPage()
                 }
             }
-            .formStyle(.grouped)
-            .navigationTitle((state.page ?? .look).title)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 700, minHeight: 520)
+        .modifier(SettingsLook(theme: theme))
+        .ignoresSafeArea()
+    }
+
+    private func side(_ theme: Theme) -> some View {
+        VStack(spacing: 2) {
+            ForEach(SettingsPage.allCases) { SideLine(page: $0) }
+            Spacer(minLength: 0)
+        }
+        // Room for the window buttons.
+        .padding(EdgeInsets(top: 50, leading: 10, bottom: 10, trailing: 10))
+        .background(theme.ink.opacity(0.045))
     }
 }
 
-private struct Note: ViewModifier {
+/// Colours and background, the same as in the big window.
+struct SettingsLook: ViewModifier {
+    let theme: Theme
     func body(content: Content) -> some View {
-        content.foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        content.foregroundStyle(theme.ink)
+            .background { if theme.glass { Frost(radius: 0) } else { Color(hex: 0x0c0c0d) } }
+            .environment(\.theme, theme).environment(\.colorScheme, theme.glass ? .light : .dark)
     }
 }
 
-private struct LookPage: View {
-    @EnvironmentObject var settings: Settings
+private struct SideLine: View {
+    @EnvironmentObject var state: SettingsState
+    @Environment(\.theme) private var theme
+    let page: SettingsPage
+    @State private var hover = false
 
     var body: some View {
-        Form {
-            Section("Panel") {
-                HStack(spacing: 14) {
+        let on = (state.page ?? .look) == page
+        Button { state.page = page } label: {
+            HStack(spacing: 10) {
+                Image(systemName: page.icon).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? theme.ink : theme.mute).frame(width: 18)
+                Text(page.title)
+                Spacer(minLength: 0)
+            }
+            .text(14).padding(.horizontal, 10).frame(height: 34)
+            .background(theme.ink.opacity(on ? 0.13 : hover ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+struct LookPage: View {
+    @EnvironmentObject var settings: Settings
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Page(title: "Appearance") {
+            Block("Panel") {
+                HStack(spacing: 18) {
                     ForEach(PanelStyle.allCases, id: \.self) { style in
                         StyleChoice(style: style, on: settings.p.style == style) { settings.p.style = style }
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 if settings.p.style != .island {
-                    Picker("Side of the screen", selection: settings.p.style == .glass ? $settings.p.glassSide : $settings.p.edgeSide) {
-                        Text("Left").tag(Side.left); Text("Right").tag(Side.right)
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Position", selection: $settings.p.position) {
-                        Text("Top").tag(Height.top); Text("Middle").tag(Height.middle); Text("Bottom").tag(Height.bottom)
-                    }
-                    .pickerStyle(.segmented)
+                    Choice("Side of the screen", settings.p.style == .glass ? $settings.p.glassSide : $settings.p.edgeSide, [("Left", .left), ("Right", .right)])
+                    Choice("Position", $settings.p.position, [("Top", .top), ("Middle", .middle), ("Bottom", .bottom)])
                     LabeledContent("Height") {
-                        Slider(value: $settings.p.panelHeight, in: 480...1000, step: 20) { Text("Height") } minimumValueLabel: { Text("Short") } maximumValueLabel: { Text("Tall") }
-                            .labelsHidden().frame(width: 260)
+                        Slider(value: $settings.p.panelHeight, in: 480...1000) { Text("Height") } minimumValueLabel: { Text("Short") } maximumValueLabel: { Text("Tall") }
+                            .labelsHidden().font(.system(size: 13)).foregroundStyle(theme.mute).tint(theme.mute).frame(width: 260)
                     }
                 }
             }
-            Section("Text and lists") {
-                Picker("Text size", selection: $settings.p.textScale) {
-                    Text("Small").tag(0.9); Text("Regular").tag(1.0); Text("Large").tag(1.15)
-                }
-                .pickerStyle(.segmented)
+            Block("Show in the panel", note: "Limits are drawn on the clock picture. The player shows whatever macOS shows as Now Playing: music apps, YouTube and other sites.") {
+                Toggle("Clock and picture", isOn: $settings.p.showCard)
+                Toggle("Claude limits", isOn: $settings.p.showClaude).disabled(!settings.p.showCard)
+                Toggle("ChatGPT and Codex limits", isOn: $settings.p.showChatGPT).disabled(!settings.p.showCard)
+                Toggle("Music player", isOn: $settings.p.showPlayer)
+            }
+            Block("Text and lists") {
+                Choice("Text size", $settings.p.textScale, [("Small", 0.9), ("Regular", 1.0), ("Large", 1.15)])
                 Toggle("Compact rows", isOn: $settings.p.compactRows)
             }
-            Section("Clock and picture") {
-                Toggle("Show the clock card", isOn: $settings.p.showCard)
-                Group {
-                    Picker("Landscape", selection: $settings.p.landscape) {
-                        Text("Follows the time of day").tag(Landscape.auto)
-                        Divider()
-                        Text("Morning").tag(Landscape.morning); Text("Day").tag(Landscape.day)
-                        Text("Sunset").tag(Landscape.sunset); Text("Night").tag(Landscape.night)
-                    }
-                    Picker("Clock", selection: $settings.p.clock) {
-                        Text("Same as macOS").tag(ClockStyle.system); Text("24-hour").tag(ClockStyle.h24); Text("12-hour").tag(ClockStyle.h12)
-                    }
-                    Toggle("Show the date", isOn: $settings.p.showDate)
-                }
-                .disabled(!settings.p.showCard)
+            Block("Clock and picture") {
+                Choice("Landscape", $settings.p.landscape, menu: true, [("Follows the time of day", .auto), ("Morning", .morning), ("Day", .day), ("Sunset", .sunset), ("Night", .night)])
+                Choice("Clock", $settings.p.clock, [("Same as macOS", .system), ("24-hour", .h24), ("12-hour", .h12)])
+                Toggle("Show the date", isOn: $settings.p.showDate)
             }
-            Section {
-                Toggle("Show the music player", isOn: $settings.p.showPlayer)
-            } header: { Text("Player") } footer: { Text("Shows whatever macOS shows as Now Playing: music apps, YouTube and other sites.").modifier(Note()) }
-            Section("Menu bar") { Toggle("Show the number of tasks for today", isOn: $settings.p.menuBarCount) }
+            .disabled(!settings.p.showCard)
+            Block("Menu bar") { Toggle("Show the number of tasks for today", isOn: $settings.p.menuBarCount) }
         }
     }
 }
@@ -129,6 +148,7 @@ private struct StyleChoice: View {
     let style: PanelStyle
     let on: Bool
     let action: () -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
         Button(action: action) {
@@ -152,8 +172,8 @@ private struct StyleChoice: View {
                 }
                 .frame(height: 86)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor, lineWidth: on ? 3 : 0).padding(-4))
-                Text(["edge": "Side", "island": "Top", "glass": "Glass"][style.rawValue]!).fontWeight(on ? .semibold : .regular)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.ink, lineWidth: on ? 2 : 0).padding(-4))
+                Text(["edge": "Side", "island": "Top", "glass": "Glass"][style.rawValue]!).fontWeight(on ? .medium : .regular).foregroundStyle(on ? theme.ink : theme.mute)
             }
             .contentShape(Rectangle())
         }
@@ -177,28 +197,20 @@ private struct BehaviourPage: View {
     @State private var loginError: String?
 
     var body: some View {
-        Form {
-            Section("Showing and hiding") {
-                Picker("Open the panel", selection: $settings.p.openOn) {
-                    Text("When I click the plate").tag(OpenOn.click); Text("When I point at the plate").tag(OpenOn.hover)
-                }
-                Picker("Hide it by itself", selection: $settings.p.hideWhen) {
-                    Text("When I click elsewhere").tag(HideWhen.clickElsewhere)
-                    Text("When the pointer leaves").tag(HideWhen.pointerLeaves)
-                    Text("Never").tag(HideWhen.never)
-                }
-                Picker("Screen", selection: $settings.p.followPointer) {
-                    Text("Main screen").tag(false); Text("Where the pointer is").tag(true)
-                }
+        Page(title: "Behavior") {
+            Block("Showing and hiding") {
+                Choice("Open the panel", $settings.p.openOn, [("On hover", .hover), ("On click", .click)])
+                Choice("Hide it by itself", $settings.p.hideWhen, menu: true,
+                       [("When the pointer leaves", .pointerLeaves), ("When I click elsewhere", .clickElsewhere), ("Never", .never)])
+                Choice("Screen", $settings.p.followPointer, [("Main screen", false), ("Where the pointer is", true)])
                 Toggle("Show over full-screen apps", isOn: $settings.p.overFullScreen)
             }
-            Section {
-                Picker("Delete completed tasks", selection: $settings.p.removeDoneAfter) {
-                    Text("Never").tag(0); Text("After a day").tag(1); Text("After a week").tag(7); Text("After a month").tag(30)
-                }
-            } footer: { Text("Checked each time the panel opens.").modifier(Note()) }
-            Section {
+            Block("Completed tasks", note: "Checked each time the panel opens.") {
+                Choice("Delete them", $settings.p.removeDoneAfter, menu: true, [("Never", 0), ("After a day", 1), ("After a week", 7), ("After a month", 30)])
+            }
+            Block("App") {
                 Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
+                if let loginError { Text(loginError).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
                 LabeledContent("Your lists") {
                     Button("Show in Finder") {
                         let file = Place.folder.appendingPathComponent("library.json")
@@ -206,7 +218,7 @@ private struct BehaviourPage: View {
                     }
                 }
                 LabeledContent("ToDock") { Button("Quit") { NSApp.terminate(nil) } }
-            } footer: { if let loginError { Text(loginError).foregroundStyle(.red) } }
+            }
         }
     }
 
@@ -219,103 +231,141 @@ private struct BehaviourPage: View {
     }
 }
 
-private struct TopicsPage: View {
+/// Projects, or topics: rename, recolour, reorder, delete.
+struct GroupsPage: View {
     @EnvironmentObject var store: Store
+    @Environment(\.theme) private var theme
+    let topics: Bool
     @State private var name = ""
     @State private var deleting: Topic?
+    @State private var dragging: UUID?
+
+    private var kind: String { topics ? "topic" : "project" }
+    private var groups: [Topic] { topics ? store.library.topics : store.library.projects }
 
     var body: some View {
-        Form {
-            Section {
-                if store.library.topics.isEmpty { Text("No topics yet. Add the first one below.").foregroundStyle(.secondary) }
-                List {
-                    ForEach(store.library.topics) { topic in TopicLine(topic: topic) { deleting = topic } }
-                        .onMove { store.moveTopics(from: $0, to: $1) }
+        Page(title: topics ? "Topics" : "Projects") {
+            Block(note: topics ? "Topics group your ideas. Drag to change the order." : "Projects group your tasks. Drag to change the order.") {
+                if groups.isEmpty {
+                    Text("No \(kind)s yet. Add the first one below.").foregroundStyle(theme.mute).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack {
-                    TextField("New topic", text: $name, prompt: Text("New topic")).labelsHidden().onSubmit(add)
-                    Button("Add", action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                ForEach(groups) { group in
+                    GroupLine(group: group, topics: topics) { deleting = group }
+                        .opacity(dragging == group.id ? 0.4 : 1)
+                        .onDrag { dragging = group.id; return NSItemProvider(object: group.id.uuidString as NSString) }
+                        .onDrop(of: [.text], delegate: Reorder(target: group.id, topics: topics, dragging: $dragging))
                 }
-            } footer: { Text("Topics group your ideas. Drag to change the order.").modifier(Note()) }
+                HStack(spacing: 12) {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.mute).frame(width: 22).accessibilityHidden(true)
+                    TextField("", text: $name, prompt: Text("New \(kind)").foregroundStyle(theme.mute)).textFieldStyle(.plain).onSubmit(add)
+                        .accessibilityLabel("New \(kind)")
+                    Button("Add", action: add).buttonStyle(SoftButton(strong: true)).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
         }
+        .id(topics)
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete topic", role: .destructive) { if let deleting { store.deleteTopic(deleting.id) } }
-        } message: { Text("Its ideas are kept without a topic.") }
+            Button("Delete \(kind)", role: .destructive) { if let deleting { topics ? store.deleteTopic(deleting.id) : store.deleteProject(deleting.id) } }
+        } message: { Text(topics ? "Its ideas are kept without a topic." : "Its tasks are kept without a project.") }
     }
 
     private func add() {
-        let used = Set(store.library.topics.map(\.color))
-        let color = Palette.topics.indices.first { !used.contains($0) } ?? store.library.topics.count % Palette.topics.count
-        if store.saveTopic(Topic(name: name, color: color)) != nil { name = "" }
+        let new = Topic(name: name, color: ProjectMatch.freeColor(groups))
+        if (topics ? store.saveTopic(new) : store.saveProject(new)) != nil { name = "" }
+    }
+
+    private struct Reorder: DropDelegate {
+        let target: UUID, topics: Bool
+        @Binding var dragging: UUID?
+        func dropEntered(info: DropInfo) {
+            let store = Store.shared, list = topics ? store.library.topics : store.library.projects
+            guard let dragging, dragging != target, let from = list.firstIndex(where: { $0.id == dragging }), let to = list.firstIndex(where: { $0.id == target }) else { return }
+            withAnimation(.smooth(duration: 0.2)) {
+                let place = to > from ? to + 1 : to
+                if topics { store.moveTopics(from: [from], to: place) } else { store.moveProjects(from: [from], to: place) }
+            }
+        }
+        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+        func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
     }
 }
 
-private struct TopicLine: View {
+private struct GroupLine: View {
     @EnvironmentObject var store: Store
-    let topic: Topic
+    @Environment(\.theme) private var theme
+    let group: Topic, topics: Bool
     let delete: () -> Void
     @State private var name = ""
+    @State private var coloring = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Menu {
-                ForEach(Palette.topics.indices, id: \.self) { i in
-                    Button(Palette.topics[i].name) { var t = topic; t.color = i; store.saveTopic(t) }
+        HStack(spacing: 12) {
+            Button { coloring = true } label: { Palette.topic(group.color).frame(width: 22, height: 22).clipShape(Circle()).contentShape(Circle()) }
+                .buttonStyle(Pressable()).help("Color").accessibilityLabel("Color of \(group.name)")
+                .popover(isPresented: $coloring, arrowEdge: .bottom) {
+                    HStack(spacing: 8) {
+                        ForEach(Palette.topics.indices, id: \.self) { i in
+                            Button { var g = group; g.color = i; save(g); coloring = false } label: {
+                                Palette.topic(i).frame(width: 24, height: 24).clipShape(Circle())
+                                    .padding(3).overlay(Circle().strokeBorder(.primary, lineWidth: group.color == i ? 1.6 : 0))
+                            }
+                            .buttonStyle(.plain).accessibilityLabel(Palette.topics[i].name)
+                        }
+                    }
+                    .padding(12)
                 }
-            } label: { Palette.topic(topic.color).frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 6)) }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Color")
             TextField("Name", text: $name).labelsHidden().textFieldStyle(.plain).focused($focused)
                 .onSubmit(rename).onChange(of: focused) { _, now in if !now { rename() } }
-            let count = store.ideas(in: topic.id).count
-            Text(count == 1 ? "1 idea" : "\(count) ideas").foregroundStyle(.secondary)
-            Button(action: delete) { Image(systemName: "trash") }.buttonStyle(.borderless).help("Delete topic").accessibilityLabel("Delete \(topic.name)")
+            let count = topics ? store.ideas(in: group.id).count : store.library.tasks.filter { $0.project == group.id && !$0.isDone }.count
+            Text("\(count) \(topics ? "idea" : "task")\(count == 1 ? "" : "s")").text(13).foregroundStyle(theme.mute).fixedSize()
+            Button(action: delete) { Image(systemName: "trash").font(.system(size: 13)).foregroundStyle(theme.mute).frame(width: 26, height: 26).contentShape(Rectangle()) }
+                .buttonStyle(Pressable()).help("Delete \(topics ? "topic" : "project")").accessibilityLabel("Delete \(group.name)")
         }
-        .padding(.vertical, 3)
-        .onAppear { name = topic.name }
-        .onChange(of: topic.name) { _, now in name = now }
+        .contentShape(Rectangle())
+        .onAppear { name = group.name }
+        .onChange(of: group.name) { _, now in name = now }
     }
+
+    @discardableResult private func save(_ new: Topic) -> UUID? { topics ? store.saveTopic(new) : store.saveProject(new) }
     private func rename() {
-        var t = topic
-        t.name = name
-        if store.saveTopic(t) == nil { name = topic.name }
+        // The row may already be gone when its field loses focus.
+        guard var new = topics ? store.topic(group.id) : store.project(group.id) else { return }
+        new.name = name
+        if save(new) == nil { name = group.name }
     }
 }
 
-private struct LimitsPage: View {
+struct LimitsPage: View {
     @EnvironmentObject var settings: Settings
     @EnvironmentObject var limits: Limits
+    @Environment(\.theme) private var theme
     @State private var connection = ClaudeStatus.connection()
     @State private var failure: String?
 
     var body: some View {
-        Form {
-            Section {
+        Page(title: "Limits") {
+            Block("Claude", note: claudeNote) {
                 Toggle("Show Claude", isOn: $settings.p.showClaude)
                 status(limits.claude)
                 LabeledContent("Claude Code") {
                     switch connection {
                     case .off: Button("Connect") { run(ClaudeStatus.connect) }
                     case .on: Button("Disconnect") { run(ClaudeStatus.disconnect) }
-                    case .otherStatusLine: Text("Has its own status line").foregroundStyle(.secondary)
-                    case .unreadable: Text("Its settings file could not be read").foregroundStyle(.secondary)
+                    case .otherStatusLine: Text("Has its own status line").foregroundStyle(theme.mute)
+                    case .unreadable: Text("Its settings file could not be read").foregroundStyle(theme.mute)
                     }
                 }
-            } header: { Text("Claude") } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(claudeNote).modifier(Note())
-                    if let failure { Text(failure).foregroundStyle(.red) }
-                }
+                if let failure { Text(failure).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading) }
             }
-            Section {
-                Toggle("Show ChatGPT", isOn: $settings.p.showChatGPT)
+            Block("ChatGPT and Codex", note: "Read from the Codex logs on this Mac. They update each time you use Codex.") {
+                Toggle("Show ChatGPT and Codex", isOn: $settings.p.showChatGPT)
                 status(limits.chatgpt)
-            } header: { Text("ChatGPT") } footer: {
-                Text("Read from the Codex logs on this Mac. They update each time you use Codex.").modifier(Note())
             }
-            Section("Rings") { Toggle("Show the weekly limit as an outer ring of seven dashes", isOn: $settings.p.showWeekly)
+            Block("Rings") {
+                Toggle("Show the weekly limit as an outer ring of seven dashes", isOn: $settings.p.showWeekly)
                 Toggle("Show the time until the 5-hour limit resets", isOn: $settings.p.showReset)
-             }
+            }
         }
         .onAppear { limits.refresh(); connection = ClaudeStatus.connection() }
     }
@@ -329,16 +379,16 @@ private struct LimitsPage: View {
         }
     }
 
-    @ViewBuilder private func status(_ data: ServiceLimits?) -> some View {
+    private func status(_ data: ServiceLimits?) -> some View {
         LabeledContent("Left now") {
             if let data {
                 let now = Date()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text([data.fiveHour.map { "\($0.left(at: now))% for 5 hours" }, data.week.map { "\($0.left(at: now))% for the week" }]
                         .compactMap { $0 }.joined(separator: ", "))
-                    Text("Updated \(data.updated.formatted(.relative(presentation: .named).locale(Locale(identifier: "en_US"))))").font(.callout).foregroundStyle(.secondary)
+                    Text("Updated \(data.updated.formatted(.relative(presentation: .named).locale(Locale(identifier: "en_US"))))").text(12.5).foregroundStyle(theme.mute)
                 }
-            } else { Text("No data yet").foregroundStyle(.secondary) }
+            } else { Text("No data yet").foregroundStyle(theme.mute) }
         }
     }
 
@@ -348,31 +398,39 @@ private struct LimitsPage: View {
     }
 }
 
-private struct ShortcutsPage: View {
+struct ShortcutsPage: View {
     @EnvironmentObject var settings: Settings
+    @Environment(\.theme) private var theme
     @ObservedObject private var keys = HotKeys.shared
 
     var body: some View {
-        Form {
-            Section {
+        Page(title: "Shortcuts") {
+            Block("Anywhere on your Mac", note: "Click a shortcut and press the new keys. Delete removes it.") {
                 line("Show or hide the panel", $settings.p.toggleKey, 0)
+                line("Show the panel in the center", $settings.p.centerKey, 3)
+                line("Open the big window", $settings.p.windowKey, 4)
                 line("Quick add a task", $settings.p.addKey, 1)
                 line("Quick add an idea", $settings.p.ideaKey, 2)
-            } header: { Text("Anywhere on your Mac") } footer: {
-                Text("Click a shortcut and press the new keys. Delete removes it.").modifier(Note())
             }
-            Section("In the panel") {
-                fixed("New task or idea", "⌘N"); fixed("Undo", "⌘Z"); fixed("Edit a task or idea", "Double-click"); fixed("Close or hide", "Esc")
+            Block("In the panel") {
+                fixed("New task or idea", "⌘N")
+                fixed("Choose a project for a task", "Type its name or #, then ↩")
+                fixed("New line in an idea", "⇧↩")
+                fixed("Tasks, ideas", "⌘1, ⌘2")
+                fixed("Edit or delete", "Swipe a row with two fingers")
+                fixed("Edit a task or idea", "Double-click")
+                fixed("Undo", "⌘Z")
+                fixed("Close or hide", "Esc")
             }
         }
     }
-    private func fixed(_ title: String, _ key: String) -> some View { LabeledContent(title) { Text(key).foregroundStyle(.secondary) } }
+    private func fixed(_ title: String, _ key: String) -> some View { LabeledContent(title) { Text(key).foregroundStyle(theme.mute) } }
     private func line(_ title: String, _ value: Binding<Shortcut?>, _ index: Int) -> some View {
         LabeledContent {
             ShortcutField(value: value)
         } label: {
             Text(title)
-            if keys.refused.contains(index) { Text("Another app already uses these keys").foregroundStyle(.red) }
+            if keys.refused.contains(index) { Text("Another app already uses these keys").text(12.5).foregroundStyle(.red) }
         }
     }
 }
@@ -383,7 +441,7 @@ private struct ShortcutField: View {
 
     var body: some View {
         Button { monitor == nil ? start() : stop() } label: {
-            Text(monitor != nil ? "Press keys" : value?.label ?? "None").frame(minWidth: 84)
+            Text(monitor != nil ? "Press keys" : value?.label ?? "None").frame(minWidth: 62)
         }
         .onDisappear(perform: stop)
     }
@@ -407,15 +465,16 @@ private struct ShortcutField: View {
 }
 
 struct AboutPage: View {
+    @Environment(\.theme) private var theme
     var body: some View {
-        Form {
-            Section {
+        Page(title: "About") {
+            Block {
                 VStack(spacing: 0) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88).accessibilityHidden(true)
                     Text("ToDock").font(.system(size: 28, weight: .light)).padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 18)
-                .overlay(alignment: .bottomTrailing) { ByHutoFlow().foregroundStyle(.secondary) }
+                .overlay(alignment: .bottomTrailing) { ByHutoFlow().foregroundStyle(theme.mute) }
             }
             UpdateSection()
         }
@@ -424,23 +483,22 @@ struct AboutPage: View {
 
 private struct UpdateSection: View {
     @ObservedObject private var updater = Updater.shared
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        Section {
+        Block("Updates", note: updater.isAvailable ? "New versions download quietly and are installed while you are away from the Mac." : nil) {
             if updater.isAvailable { Toggle("Update automatically", isOn: $updater.automatic) }
             LabeledContent {
                 switch updater.state {
-                case .ready: Button("Restart and update") { updater.install() }
-                case .waiting: Button("Update…") { updater.check() }
+                case .ready: Button("Restart and update") { updater.install() }.buttonStyle(SoftButton(strong: true))
+                case .waiting: Button("Update…") { updater.check() }.buttonStyle(SoftButton(strong: true))
                 case .checking, .downloading: ProgressView().controlSize(.small)
                 default: Button("Check now") { updater.check() }.disabled(!updater.isAvailable)
                 }
             } label: {
                 Text("Version \(Updater.version)")
-                Text(status).foregroundStyle(updater.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                Text(status).text(12.5).foregroundStyle(updater.state == .failed ? .red : theme.mute)
             }
-        } header: { Text("Updates") } footer: {
-            if updater.isAvailable { Text("New versions download quietly and are installed while you are away from the Mac.").modifier(Note()) }
         }
     }
 

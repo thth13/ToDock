@@ -5,12 +5,13 @@ struct TasksList: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var model: PanelModel
     @Environment(\.theme) private var theme
-    @State private var hover = false
+    /// The big window has its own list of projects at the side.
+    var chips = true
 
     var body: some View {
-        let sections = Days.sections(store.tasks(in: project?.id), today: store.dayKey)
+        let sections = Days.sections(store.tasks(in: project?.id).filter { model.matches($0.title) }, today: store.dayKey)
         VStack(alignment: .leading, spacing: 6) {
-            if !store.library.projects.isEmpty { ProjectChips() }
+            if chips, !store.library.projects.isEmpty { GroupChips() }
             ForEach(sections) { section in
                 heading(section.title, section.tasks.count, section.when)
                 if section.tasks.isEmpty {
@@ -22,15 +23,15 @@ struct TasksList: View {
             if model.dragging != nil, sections.last?.when != .later { heading("Later", 0, .later) }
             if !finished.isEmpty { done }
         }
-        .onHover { hover = $0 }
     }
 
     /// Nil when every task is shown.
     private var project: Project? { store.project(model.project) }
-    private var finished: [TaskItem] { store.done(in: project?.id) }
+    private var finished: [TaskItem] { store.done(in: project?.id).filter { model.matches($0.title) } }
 
     private var emptyText: String {
-        if store.library.tasks.isEmpty { return "Add your first task with the + button" }
+        if !model.search.isEmpty { return "Nothing found for today" }
+        if store.library.tasks.isEmpty { return "Your tasks will be here. Add the first one above" }
         if let project, store.tasks(in: project.id).isEmpty { return "No tasks in \(project.name) yet" }
         return finished.isEmpty ? "Nothing for today" : "All done for today"
     }
@@ -40,9 +41,9 @@ struct TasksList: View {
             Text(title)
             if count > 0 { Text("\(count)").opacity(0.75) }
             Spacer()
-            // Without projects there is no chip row, so the first one starts here, only while the pointer is over the list.
-            if when == .today, store.library.projects.isEmpty {
-                Button("New project") { model.newProject() }.buttonStyle(.plain).opacity(hover ? 1 : 0)
+            // Without projects there is no chip row, so the first one starts here.
+            if chips, when == .today, store.library.projects.isEmpty {
+                Button("New project") { model.newProject() }.buttonStyle(.plain)
             }
         }
         .text(13).foregroundStyle(theme.mute)
@@ -63,7 +64,7 @@ struct TasksList: View {
                 .frame(minHeight: 40).contentShape(Rectangle())
             }
             Spacer()
-            if model.showDone {
+            if model.showDone, model.search.isEmpty {
                 Button("Clear") {
                     let n = finished.count
                     withAnimation(.smooth(duration: 0.3)) { store.clearDone(in: project?.id) }
@@ -125,26 +126,34 @@ struct TaskRow: View {
                         .strikethrough(task.isDone || leaving, color: leaving ? Color(hex: 0x16090f) : theme.box)
                         .fixedSize(horizontal: false, vertical: true)
                     if let from = Days.from(task, today: store.dayKey) { Text(from).text(12).foregroundStyle(quiet) }
+                    else if let start = task.start, !task.isDone { Text(Days.span(start, task.minutes, settings.p.clock)).text(12).monospacedDigit().foregroundStyle(quiet) }
                 }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { model.editing = task.id }
-                ZStack(alignment: .trailing) {
-                    if let project = store.project(task.project), store.project(model.project) == nil {
-                        AtMost(width: 104) { Text(project.name).lineLimit(1) }
-                            .text(12).foregroundStyle(quiet)
-                            .padding(.leading, 10).padding(.trailing, 16).opacity(hover ? 0 : 1)
-                            .accessibilityLabel("Project \(project.name)")
-                    }
-                    more.opacity(hover ? 1 : 0)
+                if let project, store.project(model.project) == nil {
+                    AtMost(width: 104) { Text(project.name).lineLimit(1) }
+                        .text(12, .medium).foregroundStyle(leaving ? quiet : task.isDone ? theme.mute : Palette.label(project.color, theme))
+                        .padding(.leading, 10).padding(.trailing, 16)
+                        .accessibilityLabel("Project \(project.name)")
                 }
             }
         }
         .text(15)
         .foregroundStyle(leaving ? Color(hex: 0x16090f) : task.isDone ? theme.mute : theme.ink)
         .frame(minHeight: settings.p.compactRows ? 40 : task.isDone ? 44 : 54)
+        .overlay(alignment: .trailing) {
+            if model.editing != task.id, !leaving {
+                RowTools(name: task.title, edit: { model.editing = task.id }, delete: { model.delete(task) }) { menu }
+                    .padding(.leading, 6).padding(.trailing, 8)
+                    // Covers the end of the text under it.
+                    .background(background.opacity(hover ? 1 : 0))
+                    .opacity(hover ? 1 : 0)
+            }
+        }
         .background(background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay { if theme.glass, !task.isDone { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.75) } }
         .opacity(model.dragging == task.id ? 0.35 : 1)
         .animation(.easeOut(duration: 0.18), value: hover)
         .animation(.easeOut(duration: 0.2), value: leaving)
@@ -156,33 +165,44 @@ struct TaskRow: View {
             return NSItemProvider(object: task.id.uuidString as NSString)
         }
         .onDrop(of: [.text], delegate: TaskDrop(target: task, model: model))
+        .modifier(Swipeable(id: task.id, edit: { model.editing = task.id }, delete: { model.delete(task) }))
         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                 removal: .offset(x: 24).combined(with: .opacity)))
     }
 
     private var quiet: Color { leaving ? Color(hex: 0x16090f) : theme.mute }
 
+    private var project: Project? { store.project(task.project) }
+
     private var background: Color {
-        if leaving { return Palette.task(task.color) }
+        if leaving { return store.color(of: task) }
         if task.isDone { return hover ? theme.card : .clear }
-        if model.fresh == task.id { return theme.glass ? .white : Color(hex: 0x3a3a3e) }
+        if model.fresh == task.id { return theme.fresh }
+        if let project { return Palette.tint(project.color, theme, hover: hover) }
         return hover ? theme.cardHover : theme.card
     }
 
-    private var more: some View {
-        Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .frame(width: 28, height: 28).padding(.trailing, 8)
-            .accessibilityLabel("More actions for \(task.title)")
-    }
+    private var menu: some View { TaskMenu(task: task) }
+}
 
-    @ViewBuilder private var menu: some View {
+/// Everything that can be done with a task, for its row and its place in the calendar.
+struct TaskMenu: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var model: PanelModel
+    let task: TaskItem
+
+    private var project: Project? { store.project(task.project) }
+
+    @ViewBuilder var body: some View {
         Button("Edit") { model.editing = task.id }
         if !task.isDone {
             Menu("Day") {
                 DayMenu(when: Days.place(task, today: store.dayKey)) { when in
-                    withAnimation(.smooth(duration: 0.3)) { store.updateTask(task.id) { $0.put(when) } }
+                    withAnimation(.smooth(duration: 0.3)) { store.updateTask(task.id) { $0.put(when, today: store.dayKey) } }
                 } pick: { model.dayFor = .task(task.id) }
+            }
+            if task.start != nil {
+                Button("Remove time") { withAnimation(.smooth(duration: 0.3)) { store.updateTask(task.id) { $0.start = nil } } }
             }
         }
         Menu("Project") {
@@ -194,15 +214,15 @@ struct TaskRow: View {
             Divider()
             Button("New project…") { model.newProject(for: task.id) }
         }
-        Picker("Color", selection: Binding(get: { task.color % Palette.tasks.count },
-                                           set: { c in store.updateTask(task.id) { $0.color = c } })) {
-            ForEach(Palette.tasks.indices, id: \.self) { Text(Palette.tasks[$0].name).tag($0) }
+        // With a project the project's colour is shown.
+        if project == nil {
+            Picker("Color", selection: Binding(get: { task.color % Palette.tasks.count },
+                                               set: { c in store.updateTask(task.id) { $0.color = c } })) {
+                ForEach(Palette.tasks.indices, id: \.self) { Text(Palette.tasks[$0].name).tag($0) }
+            }
         }
         Divider()
-        Button("Delete", role: .destructive) {
-            withAnimation(.smooth(duration: 0.3)) { store.deleteTask(task.id) }
-            model.say("Task deleted")
-        }
+        Button("Delete", role: .destructive) { model.delete(task) }
     }
 
     private func setProject(_ id: UUID?) {
@@ -215,17 +235,18 @@ struct TaskRow: View {
 /// Edits text in place. Return saves, Escape or an empty field leaves it as it was.
 struct InlineEditor: View {
     @State var text: String
+    var lines = 6
     let finish: (String?) -> Void
     @FocusState private var focused: Bool
     @State private var ended = false
 
     var body: some View {
         TextField("", text: $text, axis: .vertical)
-            .textFieldStyle(.plain).lineLimit(1...6)
+            .textFieldStyle(.plain).lineLimit(1...lines)
             .focused($focused)
             .onSubmit { end() }
             .onChange(of: focused) { _, now in if !now { end() } }
-            .onAppear { DispatchQueue.main.async { focused = true } }
+            .onAppear { DispatchQueue.main.async { focused = true; Caret.toEnd() } }
     }
     private func end() {
         guard !ended else { return }
@@ -259,124 +280,50 @@ private struct SectionDrop: DropDelegate {
 
 // MARK: Ideas
 
+/// Every idea in one list, each in the colour of its topic.
 struct IdeasList: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var model: PanelModel
     @Environment(\.theme) private var theme
-    var wide = false
+    /// The big window has its own list of topics at the side.
+    var chips = true
+    /// More than one only in the big window, where long ideas are shown whole.
+    var columns = 1
 
     var body: some View {
-        if let topic = store.topic(model.topic) { inside(topic) } else { overview }
-    }
-
-    private var overview: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? 3 : 2), spacing: 10) {
-                ForEach(store.library.topics) { TopicTile(topic: $0, height: wide ? 112 : 148) }
-                Button { model.topicEditor = Topic(name: "", color: nextColor) } label: {
-                    VStack(spacing: 8) {
-                        Image(systemName: "plus").font(.system(size: 18, weight: .medium))
-                        Text("New topic").text(14)
+        let topic = store.topic(model.topic)
+        let ideas = store.library.ideas.filter { (topic == nil || $0.topic == topic?.id) && model.matches($0.text) }
+        VStack(alignment: .leading, spacing: 6) {
+            if chips {
+                if store.library.topics.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("Ideas").accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("New topic") { model.newTopic() }.buttonStyle(.plain)
                     }
-                    .foregroundStyle(theme.mute)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: store.library.topics.isEmpty ? 84 : wide ? 112 : 148)
-                    .background(theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable())
+                    .text(13).foregroundStyle(theme.mute).padding(.horizontal, 10).padding(.top, 12)
+                } else { GroupChips(topics: true).padding(.bottom, 2) }
             }
-            .padding(.top, 12)
-            let loose = store.ideas(in: nil)
-            Text("No topic").text(13).foregroundStyle(theme.mute).padding(.horizontal, 10).padding(.top, 10)
-                .accessibilityAddTraits(.isHeader)
-            if loose.isEmpty {
-                Text(store.library.ideas.isEmpty ? "Write down your first idea with the + button" : "Every idea has a topic")
-                    .text(15).foregroundStyle(theme.mute).padding(.horizontal, 10).padding(.vertical, 6)
-            }
-            ForEach(loose) { IdeaCard(idea: $0) }
-        }
-    }
-
-    private var nextColor: Int {
-        let used = Set(store.library.topics.map(\.color))
-        return Palette.topics.indices.first { !used.contains($0) } ?? store.library.topics.count % Palette.topics.count
-    }
-
-    private func inside(_ topic: Topic) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 10) {
-                Button { withAnimation(.smooth(duration: 0.25)) { model.topic = nil } } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                        Text(topic.name).text(24, .medium).lineLimit(2).multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("\(topic.name), back to all topics")
-                Button { model.topicEditor = topic } label: {
-                    Image(systemName: "pencil").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Edit topic").accessibilityLabel("Edit topic")
-            }
-            .foregroundStyle(.white)
-            .padding(16).frame(height: wide ? 88 : 116)
-            .background(Palette.topic(topic.color))
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.top, 12)
-            let ideas = store.ideas(in: topic.id)
             if ideas.isEmpty {
-                Text("No ideas here yet. Add one with the + button").text(15).foregroundStyle(theme.mute).padding(10)
+                Text(empty(topic)).text(15).foregroundStyle(theme.mute).padding(.horizontal, 10).padding(.vertical, 10)
             }
-            ForEach(ideas) { IdeaCard(idea: $0) }
+            if columns == 1 { ForEach(ideas) { IdeaCard(idea: $0, whole: !chips) } }
+            else {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        VStack(spacing: 10) {
+                            ForEach(Array(ideas.enumerated()).filter { $0.offset % columns == column }.map(\.element)) { IdeaCard(idea: $0, whole: true) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                }
+            }
         }
     }
-}
 
-private struct TopicTile: View {
-    @EnvironmentObject var store: Store
-    @EnvironmentObject var model: PanelModel
-    let topic: Topic
-    let height: Double
-    @State private var hover = false
-    @State private var target = false
-
-    var body: some View {
-        let ideas = store.ideas(in: topic.id)
-        Button { withAnimation(.smooth(duration: 0.25)) { model.topic = topic.id } } label: {
-            VStack(alignment: .leading) {
-                HStack(alignment: .top) {
-                    Text(topic.name).text(18, .medium).lineLimit(2).multilineTextAlignment(.leading)
-                    Spacer(minLength: 6)
-                    Text("\(ideas.count)").text(18).opacity(0.85)
-                }
-                Spacer(minLength: 0)
-                Text(ideas.first?.text ?? "No ideas yet").text(13).lineLimit(height < 130 ? 2 : 3).multilineTextAlignment(.leading)
-                    .opacity(ideas.isEmpty ? 0.75 : 1)
-            }
-            .foregroundStyle(.white)
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading).frame(height: height)
-            .background(Palette.topic(topic.color))
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white, lineWidth: target ? 2 : 0))
-        }
-        .buttonStyle(Pressable())
-        .scaleEffect(hover || target ? 1.02 : 1)
-        .animation(.easeOut(duration: 0.2), value: hover || target)
-        .onHover { hover = $0 }
-        .onDrop(of: [.text], isTargeted: $target) { _ in
-            guard let id = model.dragging else { return false }
-            withAnimation(.smooth(duration: 0.3)) { store.updateIdea(id) { $0.topic = topic.id } }
-            model.dragging = nil
-            return true
-        }
-        .contextMenu {
-            Button("Edit topic") { model.topicEditor = topic }
-            Button("Delete topic", role: .destructive) { TopicEditor.delete(topic, model) }
-        }
+    private func empty(_ topic: Topic?) -> String {
+        if !model.search.isEmpty { return "Nothing found" }
+        return topic.map { "No ideas in \($0.name) yet" } ?? "Your ideas will be here. Write the first one above"
     }
 }
 
@@ -385,7 +332,10 @@ struct IdeaCard: View {
     @EnvironmentObject var model: PanelModel
     @Environment(\.theme) private var theme
     let idea: Idea
+    /// Long ideas are not shortened.
+    var whole = false
     @State private var hover = false
+    @State private var unfolded = false
 
     static func day(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "Today" }
@@ -393,31 +343,48 @@ struct IdeaCard: View {
         return date.formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))
     }
 
+    private var topic: Topic? { store.topic(idea.topic) }
+    /// About seven lines in the panel.
+    private var long: Bool { !whole && (idea.text.count > 260 || idea.text.filter(\.isNewline).count > 6) }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                if model.editing == idea.id {
-                    InlineEditor(text: idea.text) { text in
-                        if let text { store.updateIdea(idea.id) { $0.text = text } }
-                        model.editing = nil
-                    }
-                } else {
-                    Text(idea.text).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            if model.editing == idea.id {
+                InlineEditor(text: idea.text, lines: 16) { text in
+                    if let text { store.updateIdea(idea.id) { $0.text = text } }
+                    model.editing = nil
                 }
-                Text(Self.day(idea.created)).text(13).foregroundStyle(theme.mute)
+            } else {
+                Text(idea.text).lineLimit(long && !unfolded ? 6 : nil).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .frame(width: 28, height: 22).opacity(hover ? 1 : 0)
-                .accessibilityLabel("More actions for this idea")
+            HStack(spacing: 6) {
+                if let topic {
+                    AtMost(width: 140) { Text(topic.name).lineLimit(1) }.fontWeight(.medium).foregroundStyle(Palette.label(topic.color, theme))
+                        .accessibilityLabel("Topic \(topic.name)")
+                }
+                Text(Self.day(idea.created))
+                if long, model.editing != idea.id {
+                    Button(unfolded ? "Show less" : "Show all") { withAnimation(.smooth(duration: 0.25)) { unfolded.toggle() } }
+                        .buttonStyle(.plain).underline()
+                }
+            }
+            .text(12).foregroundStyle(theme.mute)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .text(15).foregroundStyle(theme.ink)
-        .padding(EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 8))
-        .background(model.fresh == idea.id ? (theme.glass ? .white : Color(hex: 0x3a3a3e)) : hover ? theme.cardHover : theme.card,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(EdgeInsets(top: 12, leading: 16, bottom: 11, trailing: 16))
+        .overlay(alignment: .bottomTrailing) {
+            if model.editing != idea.id {
+                RowTools(name: "this idea", edit: edit, delete: { model.delete(idea) }) { menu }
+                    .padding(.trailing, 8).padding(.bottom, 4).opacity(hover ? 1 : 0)
+            }
+        }
+        .background(background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay { if theme.glass { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.75) } }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { model.editing = idea.id }
+        .onTapGesture(count: whole ? 1 : 2, perform: edit)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(NoteState.space)) } action: { if whole { model.note.frames[idea.id] = $0 } }
+        .onDisappear { model.note.frames[idea.id] = nil }
         .animation(.easeOut(duration: 0.18), value: hover)
         .animation(.easeOut(duration: 0.5), value: model.fresh)
         .onHover { hover = $0 }
@@ -426,26 +393,33 @@ struct IdeaCard: View {
             model.dragging = idea.id
             return NSItemProvider(object: idea.id.uuidString as NSString)
         }
+        .modifier(Swipeable(id: idea.id, edit: edit, delete: { model.delete(idea) }))
         .transition(.opacity)
     }
 
+    /// The big window has room for a whole page.
+    private func edit() { if whole { model.note.open(idea) } else { model.editing = idea.id } }
+
+    private var background: Color {
+        if model.fresh == idea.id { return theme.fresh }
+        if let topic { return Palette.tint(topic.color, theme, hover: hover) }
+        return hover ? theme.cardHover : theme.card
+    }
+
     @ViewBuilder private var menu: some View {
-        Button("Edit") { model.editing = idea.id }
+        Button("Edit", action: edit)
         Button("Turn into a task") {
             withAnimation(.smooth(duration: 0.3)) { store.makeTask(from: idea.id) }
             model.say("Moved to Today")
         }
-        Picker("Topic", selection: Binding(get: { idea.topic }, set: { t in
+        Picker("Topic", selection: Binding(get: { topic?.id }, set: { t in
             withAnimation(.smooth(duration: 0.3)) { store.updateIdea(idea.id) { $0.topic = t } }
         })) {
             Text("No topic").tag(UUID?.none)
             ForEach(store.library.topics) { Text($0.name).tag(UUID?.some($0.id)) }
         }
         Divider()
-        Button("Delete", role: .destructive) {
-            withAnimation(.smooth(duration: 0.3)) { store.deleteIdea(idea.id) }
-            model.say("Idea deleted")
-        }
+        Button("Delete", role: .destructive) { model.delete(idea) }
     }
 }
 
@@ -481,7 +455,7 @@ struct TopicEditor: View {
             TextField("Name", text: $topic.name)
                 .textFieldStyle(.plain).text(16).focused($focused).onSubmit(save)
                 .padding(.horizontal, 14).frame(height: 42)
-                .background(theme.glass ? Color.black.opacity(0.07) : Color(hex: 0x2c2c2f), in: Capsule())
+                .background(theme.glass ? Color.black.opacity(0.08) : Color(hex: 0x2c2c2f), in: Capsule())
             HStack(spacing: 0) {
                 ForEach(Palette.topics.indices, id: \.self) { i in
                     Button { topic.color = i } label: {
@@ -518,7 +492,10 @@ struct TopicEditor: View {
             if project {
                 let new = !exists, id = store.saveProject(topic, for: model.projectTask)
                 if new, model.projectTask == nil { model.project = id }
-            } else { store.saveTopic(topic) }
+            } else {
+                let new = !exists, id = store.saveTopic(topic)
+                if new { model.topic = id }
+            }
         }
         model.topicEditor = nil
     }

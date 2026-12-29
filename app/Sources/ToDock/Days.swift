@@ -103,6 +103,37 @@ enum Days {
         return "From " + format(day) { ago < 7 ? $0.weekday(.wide) : ago > 300 ? $0.month(.abbreviated).day().year() : $0.month(.abbreviated).day() }
     }
 
+    // MARK: Times
+
+    /// "14:30" or "2:30 PM". Minutes after midnight; the end of the day reads as midnight.
+    static func time(_ minutes: Int, _ clock: ClockStyle) -> String {
+        let h = minutes / 60 % 24, m = minutes % 60
+        if twelve(clock) { return String(format: "%d:%02d %@", (h + 11) % 12 + 1, m, h < 12 ? "AM" : "PM") }
+        return String(format: "%02d:%02d", h, m)
+    }
+    /// For the side of the calendar: "14:00" or "2 PM".
+    static func hour(_ h: Int, _ clock: ClockStyle) -> String {
+        twelve(clock) ? "\((h + 11) % 12 + 1) \(h < 12 ? "AM" : "PM")" : time(h * 60, clock)
+    }
+    static func span(_ start: Int, _ length: Int, _ clock: ClockStyle) -> String { time(start, clock) + " – " + time(start + length, clock) }
+    private static func twelve(_ clock: ClockStyle) -> Bool {
+        clock == .h12 || clock == .system && DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
+    }
+
+    // MARK: Week
+
+    static func weekStart(_ key: String) -> String {
+        guard let date = date(key) else { return key }
+        return add(-((calendar.component(.weekday, from: date) - calendar.firstWeekday + 7) % 7), to: key)
+    }
+    static func weekday(_ key: String) -> String { format(key) { $0.weekday(.abbreviated) } }
+    /// "December 2026", or "Dec 2026 – Jan 2027" for days in two months.
+    static func months(_ first: String, _ last: String) -> String {
+        if month(first) == month(last) { return monthTitle(first) }
+        let end = format(last) { $0.month(.abbreviated).year() }
+        return format(first) { first.prefix(4) == last.prefix(4) ? $0.month(.abbreviated) : $0.month(.abbreviated).year() } + " – " + end
+    }
+
     // MARK: Month
 
     static func month(_ key: String) -> String { String(key.prefix(7)) + "-01" }

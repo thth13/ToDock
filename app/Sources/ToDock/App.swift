@@ -19,6 +19,9 @@ enum Main {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var panel: PanelController!
+    /// The same panel, called up in the middle of the screen.
+    private(set) var center: PanelController!
+    private(set) var board: Board!
     private(set) var quick: QuickAdd!
     private(set) var settingsWindow: NSWindow?
     private let settingsState = SettingsState()
@@ -32,9 +35,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = makeMenu()
         if onDisk { askToMove(); return }
         panel = PanelController()
+        center = PanelController(centered: true)
+        board = Board()
         quick = QuickAdd()
         quick.model.added = { [weak self] in self?.panel.nudge() }
-        panel.model.openSettings = { [weak self] page in self?.openSettings(page) }
+        panel.willOpen = { [weak self] in self?.center.hide() }
+        center.willOpen = { [weak self] in self?.panel.hide() }
+        board.closed = { [weak self] in self?.windowClosed() }
+        for model in [panel.model, center.model] {
+            model.openWindow = { [weak self, weak model] in
+                self?.panel.hide(); self?.center.hide()
+                self?.board.show(like: model)
+            }
+            model.openCalendar = { [weak self] in self?.showCalendar() }
+        }
+        for model in [panel.model, center.model, board.model] { model.openSettings = { [weak self] page in self?.openSettings(page) } }
 
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.image = Self.menuBarIcon()
@@ -45,20 +60,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         Settings.shared.$p.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatus() }.store(in: &bag)
         Store.shared.$library.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateStatus() }.store(in: &bag)
-        Settings.shared.$p.map { [$0.toggleKey, $0.addKey, $0.ideaKey] }.removeDuplicates().receive(on: RunLoop.main)
+        Settings.shared.$p.map { [$0.toggleKey, $0.addKey, $0.ideaKey, $0.centerKey, $0.windowKey] }.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] keys in
-                HotKeys.shared.set([(keys[0], { self?.panel.toggle() }), (keys[1], { self?.quick.toggle() }), (keys[2], { self?.quick.toggle(idea: true) })])
+                HotKeys.shared.set([(keys[0], { self?.panel.toggle() }), (keys[1], { self?.quick.toggle() }), (keys[2], { self?.quick.toggle(idea: true) }),
+                                    (keys[3], { self?.center.toggle() }), (keys[4], { self?.board.toggle() })])
             }.store(in: &bag)
 
         if !Place.isTest { ClaudeStatus.repairPath() }
         Limits.shared.refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.panel.model.isOpen == true || self?.settingsWindow?.isVisible == true { Limits.shared.refresh() } }
+            MainActor.assumeIsolated { if self?.panel.model.isOpen == true || self?.center.model.isOpen == true || self?.settingsWindow?.isVisible == true { Limits.shared.refresh() } }
         }
         Player.shared.start()
         Updater.shared.quiet = { [weak self] in
             guard let self else { return false }
-            return !panel.model.isOpen && !quick.model.shown && settingsWindow?.isVisible != true
+            return !panel.model.isOpen && !center.model.isOpen && !board.isVisible && !quick.model.shown && settingsWindow?.isVisible != true
         }
         Updater.shared.start()
         // The first look is the open panel; after that it waits as a plate.
@@ -73,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Opening the app again shows the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !onDisk { panel.show(takeKeys: true) }
+        if !onDisk { if board.isVisible { board.show() } else { panel.show(takeKeys: true) } }
         return false
     }
 
@@ -110,6 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let event = NSApp.currentEvent, event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             let menu = NSMenu()
             menu.addItem(item(panel.model.isOpen ? "Hide panel" : "Show panel", #selector(togglePanel)))
+            menu.addItem(item("Show in the center", #selector(showCenter)))
+            menu.addItem(item("Open the big window", #selector(showBoard)))
+            menu.addItem(item("Open the calendar", #selector(showCalendar)))
             menu.addItem(item("Quick add", #selector(quickAdd)))
             menu.addItem(.separator())
             if let version = Updater.shared.pending { menu.addItem(item("Restart to update to \(version)", #selector(restartToUpdate))) }
@@ -128,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return item
     }
     @objc private func togglePanel() { panel.toggle() }
+    @objc private func showCenter() { center.show(takeKeys: true) }
+    @objc private func showBoard() { panel.hide(); center.hide(); board.show() }
+    @objc private func showCalendar() { panel.hide(); center.hide(); board.show(calendar: true) }
     @objc private func quickAdd() { quick.toggle() }
     @objc private func settingsMenu() { if !onDisk { openSettings(nil) } }
     @objc private func about() { if !onDisk { openSettings(.about) } }
@@ -156,12 +178,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func openSettings(_ page: SettingsPage?) {
         if let page { settingsState.page = page }
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView()
+            let host = NSHostingController(rootView: SettingsView().frame(minWidth: 700, minHeight: 480)
                 .environmentObject(settingsState).environmentObject(Settings.shared)
                 .environmentObject(Store.shared).environmentObject(Limits.shared))
             let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-            window.setContentSize(NSSize(width: 760, height: 620))
+            window.title = "Settings"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            // The view draws the background, as in the big window.
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.contentMinSize = NSSize(width: 700, height: 480)
+            window.setContentSize(NSSize(width: 820, height: 680))
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()
@@ -174,6 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === settingsWindow { NSApp.setActivationPolicy(.accessory) }
+        if notification.object as? NSWindow === settingsWindow { windowClosed(settings: true) }
+    }
+
+    /// The Dock icon stays while the other window is still open.
+    private func windowClosed(settings: Bool = false) {
+        if settings ? !board.isVisible : settingsWindow?.isVisible != true { NSApp.setActivationPolicy(.accessory) }
     }
 }
