@@ -65,7 +65,7 @@ struct TabMarks: View {
 }
 
 /// Edge and island: a single black shape that shrinks into the plate.
-/// Only that plain shape changes size. The content keeps its place and fades, because cutting it to a moving outline cost frames.
+/// Keep the content at its full size and reveal it inside the expanding background.
 private struct InkPanel: View {
     @EnvironmentObject var fold: Fold
     @EnvironmentObject var model: PanelModel
@@ -82,12 +82,22 @@ private struct InkPanel: View {
         let size = open ? CGSize(width: body.width + (top ? 2 * ear : 0), height: body.height + (top ? notch.height : 2 * ear)) : plate
 
         ZStack(alignment: Alignment(edge)) {
-            shape.fill(.black)
-                .overlay { if floating { shape.stroke(.white.opacity(0.14), lineWidth: 1) } }
-                .frame(width: size.width, height: size.height)
+            Color.black
                 .contentShape(shape)
                 .onTapGesture { if !model.isOpen { model.show() } }
                 .modifier(TabAccessibility(open: open, count: store.today.count) { model.show() })
+                .overlay(alignment: Alignment(edge)) {
+                    PanelContent()
+                        .frame(width: body.width, height: body.height)
+                        .padding(.top, notch.height)
+                        .opacity(open ? 1 : 0)
+                        .animation(open ? .easeOut(duration: 0.18).delay(still ? 0 : 0.09) : .easeOut(duration: 0.08), value: open)
+                        .allowsHitTesting(open)
+                        .accessibilityHidden(!open)
+                }
+                .clipShape(shape)
+                .overlay { if floating { shape.stroke(.white.opacity(0.14), lineWidth: 1) } }
+                .frame(width: size.width, height: size.height)
                 .animation(still ? .easeOut(duration: 0.12) : open ? Metrics.open : Metrics.close, value: open)
                 .animation(.snappy(duration: 0.22), value: fold.tabHover)
             // Always in the frame of the plate, never of the growing panel: they stay where they are and fade.
@@ -97,13 +107,6 @@ private struct InkPanel: View {
                 .animation(.snappy(duration: 0.22), value: fold.tabHover)
                 .opacity(open ? 0 : 1).allowsHitTesting(false)
                 .animation(.easeOut(duration: open ? 0.07 : 0.12).delay(open || still ? 0 : 0.18), value: open)
-            PanelContent()
-                .frame(width: body.width, height: body.height)
-                .padding(.top, notch.height)
-                .opacity(open ? 1 : 0)
-                .animation(open ? .easeOut(duration: 0.18).delay(still ? 0 : 0.09) : .easeOut(duration: 0.08), value: open)
-                .allowsHitTesting(open)
-                .accessibilityHidden(!open)
         }
         .padding(.top, floating ? Metrics.gap : 0)
         .accessibilityElement(children: .contain)
