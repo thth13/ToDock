@@ -142,13 +142,21 @@ kbd{font:inherit;font-size:.86em;display:inline-block;min-width:1.7em;padding:.0
 footer{position:relative;background:var(--g3);padding:26px max(6vw,20px) 34px;font-size:.82em;color:#ffffffc4;display:flex;flex-wrap:wrap;gap:8px 30px;justify-content:space-between;align-items:baseline;transition:background 1s}
 
 @media(max-width:900px){
- .hero{min-height:760px}.hero nav a,.pick,#fold{display:none}.btn.xl{min-height:54px;padding:0 20px;font-size:16px;gap:10px}.say{width:auto;padding:6px max(6vw,20px) 0}.say h1{font-size:clamp(33px,8.4vw,48px)}.say .lead{font-size:16px;margin-top:12px}.acts{margin-top:18px}
- .shell,[data-v=top] .shell{--W:min(352px,100vw - 30px);--H:clamp(330px,100svh - 404px,520px)}
- .shell{top:calc(100svh - 34px);transform:translate(0,-100%)}.shut .shell{top:62%}[data-v=top].shut .shell{top:0}
- .in .today{height:150px}.clock{font-size:46px}
- [data-v=top] .shell{--H:min(560px,100svh - 60px)}[data-v=top] .in{display:flex}[data-v=top] .today{flex-wrap:nowrap;height:150px}[data-v=top] .now{width:auto;justify-content:space-between}
+ .hero{height:auto;min-height:100svh;padding-bottom:calc(var(--HH) + 62px)}.hero nav a,.pick,#fold{display:none}.btn.xl{min-height:54px;padding:0 20px;font-size:16px;gap:10px}.say{width:auto;padding:6px max(6vw,20px) 0}.say h1{font-size:clamp(33px,8.4vw,48px)}.say .lead{font-size:16px;margin-top:12px}.acts{margin-top:18px}
+ /* at the top of the page the panel has its own place under the text (.home); further down it floats and folds */
+ :root{--HH:590px}
+ .shell,[data-v=top] .shell{--W:min(440px,100vw - max(6vw,20px));--H:min(560px,100svh - 90px)}
+ .shut .shell{top:62%}[data-v=top].shut .shell{top:0}
+ [data-v=top] .shell{--W:min(440px,100vw - 60px)}[data-v=top] .in{display:flex;padding-bottom:24px}[data-v=top] .today{flex-wrap:nowrap;height:178px}[data-v=top] .now{width:auto;justify-content:space-between}
+ [data-v=glass] .shell{--W:min(420px,100vw - 2*max(6vw,20px));right:max(6vw,20px)}
+ .home .shell{--H:var(--HH);position:absolute;top:var(--pt,370px);transform:none}.home.shut .shell{top:calc(var(--pt,370px) + 200px)}
+ .home[data-v=top]:not(.shut) .shell{--W:min(440px,100vw - 2*max(6vw,20px));transform:translate(50%,0);border-radius:34px}.home[data-v=top]:not(.shut) .shell::before,.home[data-v=top]:not(.shut) .shell::after{display:none}
+ .home[data-v=top].shut .shell{top:0;transform:translate(50%,0)}
+ #date{white-space:nowrap}body:not([data-v=top]).shut .shell{width:20px}body:not([data-v=top]) .plate{padding-right:4px}
+ .shell.jump,.shell.jump *{transition:none!important}
  .three{grid-template-columns:minmax(0,1fr);max-width:480px;gap:44px}.four{grid-template-columns:repeat(2,minmax(0,1fr))}.four button{height:280px}
  .split{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){.clock{font-size:46px}.lims{gap:8px}.today{padding-inline:13px}}
 @media(max-width:480px){.facts{grid-template-columns:minmax(0,1fr);gap:26px}}
 @media(prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style></head>
@@ -213,9 +221,15 @@ const draw=()=>{const T=S.tab==='tasks',g=l=>S.tasks.filter(t=>!!t.later===l),le
 const add=(k,v)=>{v=v.trim();if(!v)return false;if(k){S.notes.unshift(fresh=v);S.tab='ideas'}else{S.tasks.unshift(fresh={t:v,id:S.tasks.length,later:0,done:0});S.tab='tasks'}draw();$('list').scrollTop=0;return true};
 
 const open=o=>{B.classList.toggle('shut',!o);if(o)openAt=scrollY;$('fold').textContent=o?'Fold it away':'Bring it back'};
-const byHand=o=>{shutByHand=!o;open(o)};
+const byHand=o=>{shutByHand=!o&&(home||!mob.matches);open(o)};
+/* phones: the panel sits in the first screen; once that scrolls out of view it becomes the folded plate, unseen */
+const mob=matchMedia('(max-width:900px)'),hero=document.querySelector('.hero'),say=document.querySelector('.say');let home=false;
+const place=()=>{const h=mob.matches&&scrollY<hero.offsetHeight-40;if(h===home)return false;home=h;const s=$('shell');s.classList.add('jump');B.classList.toggle('home',h);open(mob.matches?h&&!shutByHand:scrollY<innerHeight*.45);s.offsetWidth;s.classList.remove('jump');return true};
+new ResizeObserver(()=>B.style.setProperty('--pt',say.offsetTop+say.offsetHeight+28+'px')).observe(say);
+mob.addEventListener('change',place);
+document.addEventListener('click',e=>{if(mob.matches&&!home&&!B.classList.contains('shut')&&!$('shell').contains(e.target))open(false)},true);
 $('fold').onclick=()=>byHand(B.classList.contains('shut'));$('grip').onclick=()=>{byHand(false);$('plate').focus({preventScroll:true})};$('plate').onclick=()=>{byHand(true);$('grip').focus({preventScroll:true})};
-addEventListener('scroll',()=>{const s=B.classList.contains('shut');if(!s&&Math.abs(scrollY-openAt)>innerHeight*.45)open(false);else if(s&&scrollY<30&&!shutByHand)open(true)},{passive:true});
+addEventListener('scroll',()=>{if(place()||home)return;const s=B.classList.contains('shut');if(!s&&Math.abs(scrollY-openAt)>innerHeight*.45)open(false);else if(s&&!mob.matches&&scrollY<30&&!shutByHand)open(true)},{passive:true});
 addEventListener('keydown',e=>{if(e.altKey&&e.code==='KeyT'){e.preventDefault();byHand(B.classList.contains('shut'))}else if(e.altKey&&e.code==='KeyN'){e.preventDefault();$('spot').scrollIntoView({block:'center'});$('spot-text').focus({preventScroll:true})}else if(e.key==='Escape'){if(adding){adding=false;draw()}else if($('shell').contains(document.activeElement))byHand(false)}});
 
 const shape=v=>{B.dataset.v=v;three();byHand(true)};
@@ -227,20 +241,20 @@ $('three').onclick=e=>{const b=e.target.closest('button');if(b){shape(b.dataset.
 
 $('shell').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.t){const t=S.tasks.find(t=>t.id===+b.dataset.t);t.done=!t.done;const y=$('list').scrollTop;draw();$('list').scrollTop=y;$('list').querySelector(`[data-t="${t.id}"]`).focus({preventScroll:true})}
- else if(b.dataset.tab){S.tab=b.dataset.tab;draw()}else if(b.id==='add'){adding=true;draw();$('pt').focus({preventScroll:true})}
+ else if(b.dataset.tab){S.tab=b.dataset.tab;draw()}else if(b.id==='add'){adding=true;draw();$('pt').focus({preventScroll:!home})}
  else if(b.id==='look')shape({edge:'top',top:'glass',glass:'edge'}[B.dataset.v])
  else if(b.id==='pp'){playing=!playing;pp()}});
 $('bar').addEventListener('submit',e=>{e.preventDefault();const v=$('pt').value;adding=false;if(!add(S.tab==='ideas'?1:0,v))draw()});
 const setKind=k=>{kind=k;$('spot').classList.toggle('idea',!!k);$('spot-text').placeholder=k?'What’s on your mind?':'What needs doing?';for(const b of $('kind').children)b.setAttribute('aria-pressed',+b.dataset.k===k)};
 $('kind').onclick=e=>{const b=e.target.closest('button');if(b){setKind(+b.dataset.k);$('spot-text').focus()}};
-$('spot').onsubmit=e=>{e.preventDefault();if(add(kind,$('spot-text').value)){$('spot-text').value='';$('tip').textContent=kind?'Saved to Ideas.':'Added to Today.';byHand(true)}else $('spot-text').focus()};
+$('spot').onsubmit=e=>{e.preventDefault();if(add(kind,$('spot-text').value)){$('spot-text').value='';if(mob.matches)$('spot-text').blur();$('tip').textContent=kind?'Saved to Ideas.':'Added to Today.';byHand(true)}else $('spot-text').focus()};
 
 const pp=()=>{$('pp').innerHTML=ic(playing?'M8 5v14M16 5v14':'M8 5l11 7-11 7z',!playing);$('pp').setAttribute('aria-label',playing?'Pause':'Play')};
 let picked=null;
 const HR=[['morning','Morning','from 5:00'],['day','Day','from 11:00'],['sunset','Sunset','from 17:00'],['night','Night','from 21:00']];
 const four=()=>$('four').innerHTML=HR.map(([k,n,h])=>`<button data-sky="${k}" aria-pressed="${B.dataset.sky===k}"><svg class="scene" aria-hidden="true"><use href="#sc"/></svg><span>${n}<small>${h}</small></span></button>`).join('');
 const tick=()=>{const d=new Date(),h=d.getHours(),k=picked||(h<5||h>=21?'night':h<11?'morning':h<17?'day':'sunset');
- $('clock').textContent=String(h).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');$('date').textContent=d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+ $('clock').textContent=String(h).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');$('date').textContent=d.toLocaleDateString('en-US',{weekday:mob.matches?'short':'long',month:'long',day:'numeric'});
  if(B.dataset.sky!==k)B.dataset.sky=k,four();else if(!$('four').children.length)four();
  if(playing)pos=(pos+1)%240;$('pb').style.setProperty('--t',pos/2.4+'%')};
 $('four').onclick=e=>{const b=e.target.closest('button');if(b){picked=b.dataset.sky;tick();$('four').querySelector(`[data-sky=${picked}]`).focus({preventScroll:true})}};
@@ -253,7 +267,7 @@ $('rings').innerHTML=L.map(([n,c,p,w,t,r],i)=>{const x=95+i*200;return ring(x,95
 $('big').innerHTML=TOP.map(tile).join('');
 $('facts').innerHTML=[['Whatever’s playing','Music and video from any app or site, with cover, pause and skip. Hide it if you’d rather not.'],['Undo, always','Ticked the wrong thing or deleted a topic? <kbd>⌘</kbd> <kbd>Z</kbd> brings it back.'],['One key away','<kbd>⌥</kbd> <kbd>T</kbd> opens and folds the panel from anywhere. Change it in Settings.'],['Fits your eyes','Text size, compact rows, height, side, clock and rings are all yours to set.'],['Order by hand','Drag tasks and topics around. Double-click to rename.'],['Stays on your Mac','Your lists are one file on your disk. No account, no cloud.']].map(([h,p])=>`<div><h3>${h}</h3><p>${p}</p></div>`).join('');
 
-const hot=window.claude?.hot,start=d=>{if(d?.S)S=d.S;if(d?.v)B.dataset.v=d.v;if(d?.q)$('spot-text').value=d.q;picked=d?.sky||null;draw();three();pp();tick();setInterval(tick,1000);if(scrollY>innerHeight*.45)open(false)};
+const hot=window.claude?.hot,start=d=>{if(d?.S)S=d.S;if(d?.v)B.dataset.v=d.v;if(d?.q)$('spot-text').value=d.q;picked=d?.sky||null;draw();three();pp();tick();setInterval(tick,1000);if(!place()&&scrollY>innerHeight*.45)open(false)};
 hot?.snapshot?.(()=>({S,v:B.dataset.v,q:$('spot-text').value,sky:picked}));hot?.ready?hot.ready(start):start(hot?.data);
 }
 </script><script src="/events.js" defer></script></body></html>
