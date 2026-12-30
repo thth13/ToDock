@@ -52,9 +52,11 @@ kbd{font:inherit;font-size:.86em;display:inline-block;min-width:1.7em;padding:.0
 .shell{--W:372px;--H:min(690px,(100svh - 84px)/var(--z));zoom:var(--z);--ink:#fff;--mute:#9a9aa0;--card:#161617;--sel:#333336;--act:#fff;--on:#000;--bg:#000;
  position:fixed;z-index:20;right:0;top:50%;width:var(--W);height:var(--H);transform:translate(0,-50%);background:var(--bg);color:var(--ink);border-radius:34px 0 0 34px;font-size:15px;line-height:1.35;
  transition:width .6s var(--ease),height .6s var(--ease),border-radius .6s var(--ease),right .6s var(--ease),top .6s var(--ease),transform .6s var(--ease),background .3s}
-.shell::before,.shell::after{content:"";position:absolute;right:0;width:26px;height:26px}
-.shell::before{bottom:100%;background:radial-gradient(circle at 0 0,transparent 25.5px,#000 26px)}
-.shell::after{top:100%;background:radial-gradient(circle at 0 100%,transparent 25.5px,#000 26px)}
+.shell::before,.shell::after{content:"";position:absolute;right:0;width:26px;height:26px;transition:width .6s var(--ease),height .6s var(--ease)}
+/* flare + corner radius must fit the plate's thickness, or the flares stick out */
+.shut .shell::before,.shut .shell::after{width:13px;height:13px}
+.shell::before{bottom:100%;background:radial-gradient(circle farthest-side at 0 0,transparent 97%,#000)}
+.shell::after{top:100%;background:radial-gradient(circle farthest-side at 0 100%,transparent 97%,#000)}
 .clip{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
 .in{position:absolute;right:0;top:50%;width:var(--W);height:var(--H);transform:translateY(-50%);display:flex;flex-direction:column;gap:10px;padding:12px;transition:opacity .3s .12s,visibility .3s}
 .shut .in{opacity:0;visibility:hidden;transition:opacity .22s,visibility .22s}
@@ -84,13 +86,13 @@ kbd{font:inherit;font-size:.86em;display:inline-block;min-width:1.7em;padding:.0
 .round{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--card)}.round.add{background:var(--act);color:var(--on)}
 .seg{display:flex;padding:3px;border-radius:24px;background:var(--card)}.seg button{min-height:40px;padding:0 17px;border-radius:20px;color:var(--mute)}.seg [aria-pressed=true]{background:var(--sel);color:#fff}
 .bar form{flex:1;display:flex;gap:8px}.bar input{flex:1;height:46px;border:0;border-radius:23px;padding:0 18px;background:var(--card);font-size:16px;outline:0}
-.shell.jump,.shell.jump *{transition:none!important}
+.shell.jump,.shell.jump *,.shell.jump::before,.shell.jump::after{transition:none!important}
 /* the pointer that opens the panel on arrival */
 .hand{position:fixed;z-index:30;left:0;top:0;width:30px;height:36px;margin:-3px 0 0 -4px;pointer-events:none;opacity:0;filter:drop-shadow(0 3px 5px #0006)}.hand svg{display:block;width:100%;height:100%;transform-origin:4px 3px;transition:transform .13s}.hand.press svg{transform:scale(.78)}
 /* top */
 [data-v=top] .shell{--W:min(790px,(100vw - 72px)/var(--z));--H:420px;right:50%;top:0;transform:translate(50%,0);border-radius:0 0 34px 34px}
-[data-v=top] .shell::before{right:100%;top:0;bottom:auto;background:radial-gradient(circle at 0 100%,transparent 25.5px,#000 26px)}
-[data-v=top] .shell::after{right:auto;left:100%;top:0;background:radial-gradient(circle at 100% 100%,transparent 25.5px,#000 26px)}
+[data-v=top] .shell::before{right:100%;top:0;bottom:auto;background:radial-gradient(circle farthest-side at 0 100%,transparent 97%,#000)}
+[data-v=top] .shell::after{right:auto;left:100%;top:0;background:radial-gradient(circle farthest-side at 100% 100%,transparent 97%,#000)}
 [data-v=top] .in{right:50%;top:auto;bottom:0;transform:translateX(50%);display:grid;grid-template:minmax(0,1fr) auto auto/270px minmax(0,1fr);padding-bottom:20px}
 [data-v=top] .today{grid-row:1/4;height:auto;flex-wrap:wrap;align-content:space-between}[data-v=top] .now{width:100%;justify-content:flex-start;gap:6px}[data-v=top] .lims{margin-left:auto}
 [data-v=top].shut .shell{width:124px;height:28px;border-radius:0 0 15px 15px}
@@ -158,7 +160,7 @@ footer{position:relative;background:var(--g3);padding:26px max(6vw,20px) 34px;fo
  .home .shell{--H:var(--HH);position:absolute;top:var(--pt,370px);transform:none}.home.shut .shell{top:calc(var(--pt,370px) + 36px)}
  .home[data-v=top]:not(.shut) .shell{--W:min(440px,100vw - 2*max(6vw,20px));transform:translate(50%,0);border-radius:34px}.home[data-v=top]:not(.shut) .shell::before,.home[data-v=top]:not(.shut) .shell::after{display:none}
  .home[data-v=top].shut .shell{top:0;transform:translate(50%,0)}
- #date{white-space:nowrap}body:not([data-v=top]).shut .shell{width:20px}body:not([data-v=top]) .plate{padding-right:4px}
+ #date{white-space:nowrap}body:not([data-v=top]).shut .shell{width:20px}[data-v=edge].shut .shell{border-radius:10px 0 0 10px}[data-v=edge].shut .shell::before,[data-v=edge].shut .shell::after{width:10px;height:10px}body:not([data-v=top]) .plate{padding-right:4px}
  .three{grid-template-columns:minmax(0,1fr);max-width:480px;gap:44px}.four{grid-template-columns:repeat(2,minmax(0,1fr))}.four button{height:280px}
  .split{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:380px){.clock{font-size:46px}.lims{gap:8px}.today{padding-inline:13px}}
