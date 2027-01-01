@@ -23,6 +23,18 @@
     const visit = fresh ? crypto.randomUUID() : previous[1]
     const referrer = fresh ? (external ? source : '') : previous[2]
 
+    // A random ID kept for 90 days tells returning people from new ones.
+    let visitor
+    try {
+      visitor = document.cookie.match(/(?:^|; )td_visitor=([a-f0-9-]{36})(?:;|$)/)?.[1]
+      if (!visitor) {
+        visitor = crypto.randomUUID()
+        document.cookie = 'td_visitor=' + visitor + '; Max-Age=7776000; Path=/; Secure; SameSite=Lax'
+        // Without cookies every visit stands alone.
+        if (!document.cookie.includes(visitor)) visitor = undefined
+      }
+    } catch { visitor = undefined }
+
     function track(kind, control, activeMs) {
       try {
         document.cookie = 'td_visit=' + visit + '|' + referrer +
@@ -31,7 +43,7 @@
       fetch('/api/events', {
         method: 'POST', keepalive: true, redirect: 'error', referrerPolicy: 'origin',
         headers: { 'Content-Type': 'application/json', 'X-WebDriver': navigator.webdriver ? '1' : '0' },
-        body: JSON.stringify({ visit, referrer, page: 'index', kind, control, activeMs,
+        body: JSON.stringify({ visit, visitor, referrer, page: 'index', kind, control, activeMs,
           utm: kind === 'visit' ? utm : undefined })
       }).catch(() => {})
     }
